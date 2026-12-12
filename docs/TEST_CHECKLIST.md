@@ -8,9 +8,11 @@
 ## 0. Что понадобится
 
 * Acer Aspire 1640 с Windows 7 x86 (эталонная машина).
-* Папка `dist/` из репозитория (файлы: `iwi2200.sys`, `iwi2200.inf`,
+* Пакет `iwi2200-0.1.0-stage0.zip` из
+  [Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0)
+  (или папка `dist/` из свежей сборки): внутри `iwi2200.sys`, `iwi2200.inf`,
   `iwi2200-diag.exe`, `install.bat`, `uninstall.bat`, `collect-logs.bat`,
-  `README-INSTALL.txt`).
+  `README-INSTALL.txt`.
 * [DebugView](https://learn.microsoft.com/sysinternals/downloads/debugview) —
   положить `dbgview.exe` рядом с `collect-logs.bat`.
 

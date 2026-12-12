@@ -69,6 +69,10 @@ registers    : 172 constants verified, 0 mismatch(es)
 INF lint     : OK (inf/inf_lint.py --strict)
 ```
 
+Публикация: релиз **v0.1.0** (prerelease) с zip-пакетом, `.sys`, `.inf`,
+`iwi2200-diag.exe` и `sha256sums.txt` —
+https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0
+
 ## 3. Принятые решения
 
 1. **Тулчейн: MinGW-w64 + собственный заголовок NDIS 6.20.**

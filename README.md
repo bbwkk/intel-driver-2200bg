@@ -7,6 +7,7 @@
   [![Platform](https://img.shields.io/badge/platform-Windows%207%E2%80%9311%20x86%2Fx64-0078d4?style=flat-square)](#поддерживаемое-железо)
   [![NDIS](https://img.shields.io/badge/NDIS-6.20%20Native%20802.11-2b6cb0?style=flat-square)](#почему-собственный-заголовок-ndis)
   [![Stage](https://img.shields.io/badge/stage-0%20of%206-718096?style=flat-square)](#статус)
+  [![Release](https://img.shields.io/github/v/release/bbwkk/intel-driver-2200bg?include_prereleases&style=flat-square)](https://github.com/bbwkk/intel-driver-2200bg/releases)
 
   [Возможности](#возможности) · [Сборка](#быстрый-старт) · [Установка](#установка-на-целевую-машину) · [Диагностика](#диагностика) · [Архитектура](#архитектура) · [Документация](#документация)
 </div>
@@ -97,6 +98,10 @@ sudo apt-get install build-essential gcc-mingw-w64-i686 \
 # обязательный контур проверки
 ./build/build_and_test.sh
 ```
+
+Готовая сборка этапа 0 лежит в
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0)
+(`iwi2200-0.1.0-stage0.zip`).
 
 Скрипт прогоняет тесты, кросс-компилирует драйвер под x86 и x64, проверяет PE
 (подсистема, машина, импорты), собирает вариант с отключённой регистрацией,
