@@ -1,0 +1,3 @@
+# Keep Windows helper scripts usable when checked out on Linux too: they are
+# stored with CRLF in git and must not be normalised.
+*.bat -text

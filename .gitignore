@@ -1,0 +1,30 @@
+# Build artifacts (the scripts in build/ are tracked, their output is not)
+build/obj_*/
+build/imports_*/
+build/sys_*/
+build/tools/
+build/unit_tests
+build/unit_tests.log
+build/steps.log
+build/env_report.txt
+dist/
+
+# Local toolchain bootstrap (see build/bootstrap_toolchain.sh): ~1 GB, never committed
+.toolchain/
+
+# Reference headers and sources fetched for verification (see docs/reference/NOTES.md)
+docs/reference/wdk/
+
+# Editor / OS noise
+*.o
+*.d
+*.swp
+.DS_Store
+
+# Logs collected on the test laptop
+logs/*.log
+logs/iwi2200-logs-*/
+
+# Python bytecode
+__pycache__/
+*.pyc
