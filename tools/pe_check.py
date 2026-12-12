@@ -124,6 +124,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--expect-subsystem", default="native")
     parser.add_argument("--allow-empty-imports", action="store_true",
                         help="the inert build links no NDIS import")
+    parser.add_argument("--user-mode", action="store_true",
+                        help="check a console EXE instead of a kernel driver")
     args = parser.parse_args(argv)
 
     with open(args.image, "rb") as handle:
@@ -139,7 +141,10 @@ def main(argv: list[str]) -> int:
     if subsystem != args.expect_subsystem:
         problems.append(f"subsystem is {subsystem}, expected {args.expect_subsystem}")
 
-    if not pe.characteristics & IMAGE_FILE_DLL:
+    if args.user_mode:
+        if pe.characteristics & IMAGE_FILE_DLL:
+            problems.append("image is marked as a DLL, expected a console EXE")
+    elif not pe.characteristics & IMAGE_FILE_DLL:
         problems.append("image is not marked as a DLL")
 
     if pe.entry_point == 0:
@@ -151,7 +156,14 @@ def main(argv: list[str]) -> int:
         if expected.lower() not in lowered:
             problems.append(f"missing import {expected} (have: {', '.join(imports) or 'none'})")
 
-    allowed = {"ndis.sys", "ntoskrnl.exe", "hal.dll"}
+    if args.user_mode:
+        allowed = {
+            "kernel32.dll", "advapi32.dll", "setupapi.dll", "user32.dll",
+            "version.dll", "msvcrt.dll", "ntdll.dll", "cfgmgr32.dll",
+            "ole32.dll", "shell32.dll", "powrprof.dll",
+        }
+    else:
+        allowed = {"ndis.sys", "ntoskrnl.exe", "hal.dll"}
     unexpected = sorted(lowered - {item.lower() for item in args.expect_import} - allowed)
     if unexpected:
         problems.append(f"unexpected imports: {', '.join(unexpected)}")

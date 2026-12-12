@@ -213,7 +213,18 @@ if [ -f "$ROOT/tools/iwi2200_diag.c" ]; then
     "$MINGW32_CC" -o "$BUILD/tools/iwi2200-diag.exe" \
         "$BUILD/tools/iwi2200_diag.o" \
         -lsetupapi -ladvapi32 -luser32 -lversion
+    python3 "$ROOT/tools/pe_check.py" "$BUILD/tools/iwi2200-diag.exe" \
+        --expect-machine x86 --expect-subsystem windows-console --user-mode
     info "build/tools/iwi2200-diag.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-diag.exe") bytes)"
+
+    "$MINGW64_CC" -std=c11 -Wall -Wextra -Werror -O2 -D_WIN32_WINNT=0x0601 \
+        -c "$ROOT/tools/iwi2200_diag.c" -o "$BUILD/tools/iwi2200_diag64.o"
+    "$MINGW64_CC" -o "$BUILD/tools/iwi2200-diag64.exe" \
+        "$BUILD/tools/iwi2200_diag64.o" \
+        -lsetupapi -ladvapi32 -luser32 -lversion
+    python3 "$ROOT/tools/pe_check.py" "$BUILD/tools/iwi2200-diag64.exe" \
+        --expect-machine x64 --expect-subsystem windows-console --user-mode
+    info "build/tools/iwi2200-diag64.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-diag64.exe") bytes)"
 else
     step "diagnostic tool skipped (tools/iwi2200_diag.c absent)"
 fi
@@ -246,6 +257,7 @@ cp "$ROOT/inf/iwi2200.inf" "$DIST/iwi2200.inf"
 cp "$ROOT"/scripts/windows/*.bat "$DIST/"
 if [ -f "$BUILD/tools/iwi2200-diag.exe" ]; then
     cp "$BUILD/tools/iwi2200-diag.exe" "$DIST/iwi2200-diag.exe"
+    cp "$BUILD/tools/iwi2200-diag64.exe" "$DIST/iwi2200-diag64.exe"
 fi
 chmod 644 "$DIST/iwi2200.inf" "$DIST/"*.bat
 chmod 755 "$DIST/iwi2200.sys" "$DIST/iwi2200-x64.sys"
@@ -259,7 +271,8 @@ Contents
   iwi2200-x64.sys    x64 build, portability check only - do NOT install it
                      on a 32-bit machine
   iwi2200.inf        NDIS 6.20 installation file (PCI\VEN_8086&DEV_4220)
-  iwi2200-diag.exe   user mode diagnostics (adapter, driver, service)
+  iwi2200-diag.exe   user mode diagnostics, x86 (run this on Windows 7 x86)
+  iwi2200-diag64.exe same tool for x64 Windows
   install.bat        elevated installer: testsigning + pnputil
   uninstall.bat      removes the driver package and the iwi2200 service
   collect-logs.bat   gathers driver state, BugCheck events and DebugView log
@@ -289,13 +302,15 @@ chmod 644 "$DIST/README-INSTALL.txt"
 {
     echo "# sha256 of the package files"
     (cd "$DIST" && sha256sum iwi2200.sys iwi2200-x64.sys iwi2200.inf \
-        iwi2200-diag.exe *.bat README-INSTALL.txt 2>/dev/null)
+        iwi2200-diag.exe iwi2200-diag64.exe *.bat README-INSTALL.txt 2>/dev/null)
 } >"$DIST/sha256sums.txt" || true
 
 ARCHIVE="$DIST/iwi2200-ndis620-$VERSION.tar.gz"
 PACKAGE_FILES=(iwi2200.sys iwi2200-x64.sys iwi2200.inf install.bat
     uninstall.bat collect-logs.bat README-INSTALL.txt sha256sums.txt)
-if [ -f "$DIST/iwi2200-diag.exe" ]; then PACKAGE_FILES+=(iwi2200-diag.exe); fi
+if [ -f "$DIST/iwi2200-diag.exe" ]; then
+    PACKAGE_FILES+=(iwi2200-diag.exe iwi2200-diag64.exe)
+fi
 tar -czf "$ARCHIVE" -C "$DIST" "${PACKAGE_FILES[@]}"
 info "archive: dist/$(basename "$ARCHIVE")"
 
