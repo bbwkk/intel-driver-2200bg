@@ -4,144 +4,148 @@
   <p><em>NDIS 6.20 Native 802.11 driver for Intel PRO/Wireless 2200BG · Windows 7–11 x86/x64</em></p>
 
   [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-  [![Platform](https://img.shields.io/badge/platform-Windows%207%E2%80%9311%20x86%2Fx64-0078d4?style=flat-square)](#поддерживаемое-железо)
-  [![NDIS](https://img.shields.io/badge/NDIS-6.20%20Native%20802.11-2b6cb0?style=flat-square)](#почему-собственный-заголовок-ndis)
-  [![Stage](https://img.shields.io/badge/stage-0%20of%206-718096?style=flat-square)](#статус)
+  [![Platform](https://img.shields.io/badge/platform-Windows%207%E2%80%9311%20x86%2Fx64-0078d4?style=flat-square)](#supported-hardware)
+  [![NDIS](https://img.shields.io/badge/NDIS-6.20%20Native%20802.11-2b6cb0?style=flat-square)](#why-a-hand-written-ndis-header)
+  [![Stage](https://img.shields.io/badge/stage-0%20of%206-718096?style=flat-square)](#status)
   [![Release](https://img.shields.io/github/v/release/bbwkk/intel-driver-2200bg?include_prereleases&style=flat-square)](https://github.com/bbwkk/intel-driver-2200bg/releases)
 
-  [Возможности](#возможности) · [Сборка](#быстрый-старт) · [Установка](#установка-на-целевую-машину) · [Диагностика](#диагностика) · [Архитектура](#архитектура) · [Документация](#документация)
+  **English** · [Русский](README.ru.md)
+
+  [Features](#features) · [Build](#quick-start) · [Install](#installing-on-the-target-machine) · [Diagnostics](#diagnostics) · [Architecture](#architecture) · [Documentation](#documentation)
 </div>
 
-Драйвер Wi-Fi для **Intel PRO/Wireless 2200BG** (`PCI\VEN_8086&DEV_4220`) —
-FullMAC-адаптера поколения Centrino. Верхний слой — NDIS 6.20 Native 802.11
-(ExtSTA) для Windows 7–11, нижний — HAL по карте регистров открытого драйвера
-`iwi(4)` из OpenBSD/FreeBSD. Разрабатывается в Linux: логика и юнит-тесты
-собираются нативно с ASan/UBSan, драйвер кросс-компилируется MinGW-w64 под x86
-и x64.
+Wi-Fi driver for the **Intel PRO/Wireless 2200BG** (`PCI\VEN_8086&DEV_4220`),
+the Centrino-era FullMAC adapter. The upper layer is NDIS 6.20 Native 802.11
+(ExtSTA) for Windows 7–11; the lower layer follows the register map of the
+open `iwi(4)` driver from OpenBSD/FreeBSD. Development happens on Linux: the
+logic and unit tests are built natively with ASan/UBSan, while the kernel
+driver is cross compiled with MinGW-w64 for x86 and x64.
 
-> Эталонная машина для проверки на реальном железе — Acer Aspire 1640 с
-> Windows 7 x86; сам проект ни к какой машине не привязан.
+> The reference machine for real-hardware testing is an Acer Aspire 1640
+> running Windows 7 x86; the project itself is not tied to that laptop.
 
 > [!IMPORTANT]
-> Это **этап 0**: каркас NDIS 6.20, INF, сборка, тесты и карта регистров.
-> Драйвер регистрируется в NDIS и пишет в `DbgView`, но **намеренно не трогает
-> железо**: `MiniportInitializeEx` возвращает `NDIS_STATUS_NOT_SUPPORTED`, и
-> Диспетчер устройств покажет «Код 10». MMIO, DMA и прошивки в этом бинарнике
-> нет, поэтому уронить систему он не может. Дальнейшие этапы — в
+> This is **Stage 0**: the NDIS 6.20 skeleton, INF, build, tests and register
+> map. The driver registers with NDIS and logs to `DbgView`, but it
+> **deliberately does not touch the hardware**: `MiniportInitializeEx` returns
+> `NDIS_STATUS_NOT_SUPPORTED`, so Device Manager will report "Code 10".
+> There is no MMIO, DMA or firmware code in this binary, so it cannot crash
+> the system. The remaining milestones are tracked in
 > [docs/HANDOFF.md](docs/HANDOFF.md).
 
-## Поддерживаемое железо
+## Supported hardware
 
-| PCI ID | Устройство | Заметки |
+| PCI ID | Device | Notes |
 | --- | --- | --- |
-| `PCI\VEN_8086&DEV_4220` | Intel PRO/Wireless 2200BG | единственный HwID в INF, обе архитектуры |
-| `PCI\VEN_8086&DEV_4223/4224` | Intel PRO/Wireless 2915ABG | **не поддерживается** намеренно, другой чип |
-| `PCI\VEN_8086&DEV_1043` | Intel PRO/Wireless 3945ABG | **не поддерживается**, требуется `iwlwifi`-класс драйвера |
+| `PCI\VEN_8086&DEV_4220` | Intel PRO/Wireless 2200BG | the only HwID in the INF, both architectures |
+| `PCI\VEN_8086&DEV_4223/4224` | Intel PRO/Wireless 2915ABG | **not supported** on purpose, different chip |
+| `PCI\VEN_8086&DEV_1043` | Intel PRO/Wireless 3945ABG | **not supported**, needs an `iwlwifi`-class driver |
 
-Список HwID хранится в [src/hal/iwi_regs.h](src/hal/iwi_regs.h) рядом с
-регистрами чипа; его же проверяет линтер INF, поэтому `.inf` и код не могут
-разъехаться.
+The device list lives in [src/hal/iwi_regs.h](src/hal/iwi_regs.h) next to the
+chip registers; the INF linter reads it from there, so the `.inf` and the code
+cannot drift apart.
 
-## Возможности
+## Features
 
-- **Каркас NDIS 6.20 с нуля** — `DriverEntry`, регистрация минипорта, все
-  обязательные коллбеки (`InitializeEx`, `HaltEx`, `Pause`, `Restart`, OID,
-  send/return, PnP, shutdown) — без WDK, кросс-компиляцией из Linux.
-- **Рукописный, но проверенный ABI** — `src/ndis/ndis_compat.h` сверен с
-  заголовками WDK 10.0.26100 тремя независимыми способами: `_Static_assert` в
-  коде, host-тест под ASan и `tools/ndis_abi_check.py` против реального дерева
-  WDK. Таблица значений — в [docs/NDIS_ABI.md](docs/NDIS_ABI.md).
-- **Карта регистров по источникам** — 174 константы BAR0 (CSR, кольца, команды,
-  EEPROM, дескрипторы) взяты из FreeBSD `if_iwireg.h`; 172 из них машинно
-  сверяются при каждой сборке скриптом `tools/verify_regs.py`, включая размеры
-  и смещения packed-структур.
-- **Логирование, пригодное для удалённой отладки** — префикс `[IWI2200]`,
-  `DbgPrintEx(DPFLTR_IHVNETWORK_ID, ...)`, кольцо последних 32 строк и дамп
-  истории при halt/сбросе.
-- **Сборка без libc** — собственный форматтер, `memset/memcpy/memmove`, PE
-  native subsystem, `-Wall -Wextra -Werror` на обеих архитектурах.
-- **Воспроизводимый тулчейн без root** — `build/bootstrap_toolchain.sh`
-  разворачивает gcc/MinGW из deb-пакетов в `.toolchain/`, если в системе нет
-  компиляторов (как в песочнице CI).
-- **INF-линтер и диагностика** — проверка структуры пакета, HwID, службы и
-  NDIS-ключей; `iwi2200-diag.exe` показывает адаптер, службу, код проблемы и
-  версию драйвера на целевой машине.
+- **NDIS 6.20 skeleton from scratch** — `DriverEntry`, miniport registration
+  and every mandatory callback (`InitializeEx`, `HaltEx`, `Pause`, `Restart`,
+  OID, send/return, PnP, shutdown) built from Linux without the WDK.
+- **Hand-written but verified ABI** — `src/ndis/ndis_compat.h` is checked
+  against the WDK 10.0.26100 headers three independent ways:
+  `_Static_assert` in the code, an ASan host test, and `tools/ndis_abi_check.py`
+  against a real WDK tree. The value table is in [docs/NDIS_ABI.md](docs/NDIS_ABI.md).
+- **Register map with sources** — 174 BAR0 constants (CSR, rings, commands,
+  EEPROM, descriptors) come from FreeBSD `if_iwireg.h`; 172 of them are
+  machine checked on every build by `tools/verify_regs.py`, including packed
+  structure sizes and offsets.
+- **Logging fit for remote debugging** — `[IWI2200]` prefix,
+  `DbgPrintEx(DPFLTR_IHVNETWORK_ID, ...)`, a ring of the last 32 lines and a
+  history dump on halt/reset.
+- **No libc in the driver** — its own formatter, `memset/memcpy/memmove`, PE
+  native subsystem, `-Wall -Wextra -Werror` on both architectures.
+- **Reproducible rootless toolchain** — `build/bootstrap_toolchain.sh`
+  unpacks gcc/MinGW from Debian packages into `.toolchain/` when the host has
+  no compiler (as in the CI sandbox).
+- **INF linter and diagnostics** — package structure, HwID, service and NDIS
+  keyword checks; `iwi2200-diag.exe` reports the adapter, service, problem
+  code and driver version on the target machine.
 
-## Статус
+## Status
 
-| Этап | Содержание | Состояние |
+| Stage | Scope | State |
 | --- | --- | --- |
-| 0 | Тулчейн, каркас NDIS 6.20, INF, карта регистров, сборка/тесты | Готов (проверка на железе — за оператором) |
-| 1 | PCI BAR0, сброс чипа, чтение MAC из EEPROM | Не начат |
-| 2 | Прошивка `ipw2200-bss.fw`, ISR/DPC, RF-kill | Не начат |
-| 3 | Кольца DMA, сканирование, `OID_DOT11_ENUM_BSS_LIST` | Не начат |
-| 4 | Ассоциация, TX/RX, DHCP | Не начат |
-| 5 | WPA2-PSK (AES-CCMP), S3/D3, Driver Verifier | Не начат |
-| 6 | Аудит x86_64 | Не начат |
+| 0 | Toolchain, NDIS 6.20 skeleton, INF, register map, build/tests | Done (hardware check pending) |
+| 1 | PCI BAR0, chip reset, MAC from EEPROM | Not started |
+| 2 | `ipw2200-bss.fw`, ISR/DPC, RF-kill | Not started |
+| 3 | DMA rings, scanning, `OID_DOT11_ENUM_BSS_LIST` | Not started |
+| 4 | Association, TX/RX, DHCP | Not started |
+| 5 | WPA2-PSK (AES-CCMP), S3/D3, Driver Verifier | Not started |
+| 6 | x86_64 audit | Not started |
 
-Подробный чек-лист, принятые решения и следующий шаг — в
-[docs/HANDOFF.md](docs/HANDOFF.md). Инструкция оператору для текущего этапа —
-[docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md).
+The detailed checklist, the decisions taken and the next step are in
+[docs/HANDOFF.md](docs/HANDOFF.md). The operator instructions for the current
+stage are in [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md).
 
-## Быстрый старт
+## Quick start
 
-Нужны Linux x86_64, `bash`, `python3` и MinGW-w64:
+You need Linux x86_64, `bash`, `python3` and MinGW-w64:
 
 ```sh
 # Debian / Ubuntu
 sudo apt-get install build-essential gcc-mingw-w64-i686 \
                      gcc-mingw-w64-x86-64 python3
 
-# если компиляторов нет и нет root (например, в песочнице CI)
+# if there is no compiler and no root (e.g. a CI sandbox)
 ./build/bootstrap_toolchain.sh
 
-# обязательный контур проверки
+# the mandatory verification loop
 ./build/build_and_test.sh
 ```
 
-Готовая сборка этапа 0 лежит в
+The stage 0 build is published in
 [Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0)
 (`iwi2200-0.1.0-stage0.zip`).
 
-Скрипт прогоняет тесты, кросс-компилирует драйвер под x86 и x64, проверяет PE
-(подсистема, машина, импорты), собирает вариант с отключённой регистрацией,
-сверяет карту регистров, линтит INF и упаковывает `dist/`:
+The script runs the tests, cross compiles the driver for x86 and x64, checks
+the PE image (subsystem, machine, imports), builds the registration-disabled
+variant, cross-checks the register map, lints the INF and packages `dist/`:
 
 ```text
 dist/
 ├── iwi2200.sys             NDIS 6.20 miniport, Windows 7 x86
-├── iwi2200-x64.sys         x64 сборка (проверка переносимости)
-├── iwi2200.inf             установка, PCI\VEN_8086&DEV_4220
-├── iwi2200-diag.exe        диагностика на целевой машине
-├── install.bat             установка (от администратора)
-├── uninstall.bat           удаление
-├── collect-logs.bat        сбор логов, BugCheck и DebugView
+├── iwi2200-x64.sys         x64 build (portability check)
+├── iwi2200.inf             installer, PCI\VEN_8086&DEV_4220
+├── iwi2200-diag.exe        diagnostics for the target machine
+├── install.bat             elevated install
+├── uninstall.bat           removal
+├── collect-logs.bat        BugCheck + DebugView log collection
 ├── iwi2200-ndis620-0.1.0.0.tar.gz
 └── README-INSTALL.txt
 ```
 
-### Контур проверки
+### Verification circuit
 
-| Шаг | Что проверяется |
+| Step | What is checked |
 | --- | --- |
-| Юнит-тесты | `src/common/` под ASan/UBSan, 91 проверка |
-| ABI-тест | размеры/смещения NDIS-структур, `NET_LUID`, коды статусов |
-| Кросс-сборка x86 | PE32 native, `-Wall -Wextra -Werror`, импорты `ndis.sys`/`ntoskrnl.exe` |
-| Кросс-сборка x64 | PE32+ native, те же проверки |
-| Вариант без регистрации | сборка с `IWI2200_NDIS_REGISTER=0` (аварийный путь) |
-| Регистры | 172 константы против `docs/reference/iwi/if_iwireg.h` |
+| Unit tests | `src/common/` under ASan/UBSan, 91 assertions |
+| ABI test | NDIS structure sizes/offsets, `NET_LUID`, status codes |
+| x86 cross build | PE32 native, `-Wall -Wextra -Werror`, `ndis.sys`/`ntoskrnl.exe` imports |
+| x64 cross build | PE32+ native, same checks |
+| Registration-disabled build | `IWI2200_NDIS_REGISTER=0` escape hatch |
+| Registers | 172 constants against `docs/reference/iwi/if_iwireg.h` |
 | INF | `inf/inf_lint.py --strict` |
-| Упаковка | `dist/` + `sha256sums.txt` + архив |
+| Packaging | `dist/` + `sha256sums.txt` + archive |
 
-## Установка на целевую машину
+## Installing on the target machine
 
-1. Скопировать содержимое `dist/` на машину с 2200BG (эталон — Acer 1640).
-2. ПКМ по `install.bat` → **«Запуск от имени администратора»**: включает
-   `TESTSIGNING` и выполняет `pnputil -i -a iwi2200.inf`.
-3. Перезагрузить машину, запустить `dbgview.exe` (Capture Kernel + Verbose) и
-   дать устройству стартовать.
+1. Copy the contents of `dist/` (or the release zip) onto the machine with the
+   2200BG (the reference machine is an Acer 1640).
+2. Right-click `install.bat` → **Run as administrator**: it enables
+   `TESTSIGNING` and runs `pnputil -i -a iwi2200.inf`.
+3. Reboot, start `dbgview.exe` (Capture Kernel + Verbose) and let the device
+   start.
 
-Вручную то же самое:
+The same thing manually:
 
 ```cmd
 bcdedit /set testsigning on
@@ -149,28 +153,28 @@ pnputil -i -a iwi2200.inf
 ```
 
 > [!WARNING]
-> Сборка не подписана (в песочнице нет `osslsigncode`). Дополнительно может
-> понадобиться пункт F8 «Disable Driver Signature Enforcement». Удаление —
-> `uninstall.bat` от администратора.
+> The build is not signed (the sandbox has no `osslsigncode`). You may also
+> need the F8 "Disable Driver Signature Enforcement" boot entry. Removal is
+> `uninstall.bat` from an elevated prompt.
 
-## Диагностика
+## Diagnostics
 
-- `iwi2200-diag.exe` — адаптер `VEN_8086&DEV_4220`, привязанный драйвер и его
-  версия, код проблемы устройства, состояние службы `iwi2200`, файл
-  `iwi2200.sys`.
-- `collect-logs.bat` — складывает в папку с меткой времени `systeminfo`,
-  `bcdedit`, события BugCheck (Event ID 1001), `pnputil`, `driverquery`,
-  конфигурацию службы и вывод diag-утилиты; если рядом лежит `dbgview.exe` —
-  снимает и лог `DbgPrint`.
-- Готовые логи кладутся в [logs/](logs/README.txt): сначала по ним пишется
-  регрессионный тест, потом исправление.
+- `iwi2200-diag.exe` — the `VEN_8086&DEV_4220` adapter, its bound driver and
+  version, the device problem code, the `iwi2200` service state and the
+  `iwi2200.sys` file.
+- `collect-logs.bat` — writes `systeminfo`, `bcdedit`, BugCheck events
+  (Event ID 1001), `pnputil`, `driverquery`, the service configuration and the
+  diagnostics output into a timestamped folder; with `dbgview.exe` next to it,
+  it also captures the `DbgPrint` log.
+- Collected logs go to [logs/](logs/README.txt): a regression test is written
+  from them before any fix.
 
 > [!NOTE]
-> Регистры Wi-Fi из user mode недоступны, поэтому состояние чипа печатает сам
-> драйвер через `DbgPrintEx`, а `iwi2200-diag.exe` показывает установку и
-> состояние устройства.
+> Wi-Fi registers are not reachable from user mode, so the chip state is
+> printed by the driver through `DbgPrintEx`, while `iwi2200-diag.exe` reports
+> the installation and device state.
 
-## Архитектура
+## Architecture
 
 ```text
                     ┌────────────────────────────────────┐
@@ -180,51 +184,53 @@ pnputil -i -a iwi2200.inf
                     └─────────┼──────────────────────────┘
                               │ MMIO / delay / log
                     ┌─────────▼──────────────────────────┐
-                    │  src/hal/ (регистры 2200BG)        │
+                    │  src/hal/ (2200BG registers)       │
                     │  iwi_regs.h ← if_iwireg.h (iwi(4)) │
                     └─────────▲──────────────────────────┘
-                              │ те же константы
+                              │ the same constants
                     ┌─────────┴──────────────────────────┐
                     │  tests/ + tools/verify_regs.py      │
-                    │  ASan/UBSan, без железа             │
+                    │  ASan/UBSan, no hardware            │
                     └────────────────────────────────────┘
 ```
 
-- **`src/ndis`** — регистрация минипорта и коллбеки. IRQL-дисциплина из
-  AGENTS.md: загрузка прошивки и файлы — `PASSIVE_LEVEL`, ISR только сбрасывает
-  маску, кольца обрабатываются в DPC.
-- **`src/hal`** — только данные и чистые функции: регистры, команды, дескрипторы.
-  Логика доступа к железу появится на этапе 1 вместе с `NdisMMapIoSpace`.
-- **`src/common`** — то, что обязано работать и в ядре, и в тестах: форматтер,
-  логирование с кольцом, форматирование MAC/hex/статусов.
-- **`src/fw`** — загрузчик прошивки, этап 2 (пока только план в
+- **`src/ndis`** — miniport registration and callbacks. The IRQL discipline
+  from AGENTS.md: firmware and file I/O at `PASSIVE_LEVEL`, the ISR only
+  acknowledges the mask, ring processing happens in the DPC.
+- **`src/hal`** — data and pure functions only: registers, commands,
+  descriptors. Hardware access arrives in Stage 1 together with
+  `NdisMMapIoSpace`.
+- **`src/common`** — what must work both in the kernel and in the tests: the
+  formatter, logging with the ring, MAC/hex/status formatting.
+- **`src/fw`** — firmware loader, Stage 2 (currently only the plan in
   [src/fw/README.md](src/fw/README.md)).
 
-### Почему собственный заголовок NDIS
+### Why a hand-written NDIS header
 
-WDK не компилируется GCC (`#error Compiler version not supported by Windows
-DDK`), а MinGW-DDK заканчивается на NDIS 5.1 — там нет ни
-`NDIS_MINIPORT_DRIVER_CHARACTERISTICS`, ни `NdisMRegisterMiniportDriver`. Поэтому
-нужный срез NDIS 6.20 переписан в [src/ndis/ndis_compat.h](src/ndis/ndis_compat.h)
-и сверен с реальными заголовками WDK; методика и таблица значений —
+The WDK does not compile with GCC (`#error Compiler version not supported by
+Windows DDK`), and the MinGW DDK stops at NDIS 5.1 — no
+`NDIS_MINIPORT_DRIVER_CHARACTERISTICS`, no `NdisMRegisterMiniportDriver`.
+The required NDIS 6.20 subset is therefore restated in
+[src/ndis/ndis_compat.h](src/ndis/ndis_compat.h) and verified against the real
+WDK headers; the method and the value table are in
 [docs/NDIS_ABI.md](docs/NDIS_ABI.md).
 
-## Структура репозитория
+## Repository layout
 
 ```text
-src/common/    форматтер, кольцо логов, имена статусов (C11, без ОС)
-src/ndis/      DriverEntry, коллбеки, ndis_compat.h, импорт-библиотеки
-src/hal/       карта регистров 2200BG (iwi(4)), header-only
-src/fw/        загрузчик прошивки (этап 2)
+src/common/    formatter, log ring, status names (C11, no OS)
+src/ndis/      DriverEntry, callbacks, ndis_compat.h, import libraries
+src/hal/       2200BG register map (iwi(4)), header-only
+src/fw/        firmware loader (Stage 2)
 inf/           iwi2200.inf + inf_lint.py
-tests/         нативные тесты (ASan/UBSan) и framework
+tests/         native tests (ASan/UBSan) and the framework
 tools/         iwi2200_diag.c, pe_check.py, verify_regs.py, ndis_abi_check.py
 build/         build_and_test.sh, bootstrap_toolchain.sh
 scripts/windows/ install.bat, uninstall.bat, collect-logs.bat
 docs/          HANDOFF.md, TEST_CHECKLIST.md, NDIS_ABI.md, reference/
 ```
 
-## Тесты
+## Tests
 
 ```text
 $ ./build/build_and_test.sh
@@ -241,24 +247,26 @@ iwi2200.inf: OK (0 warning(s))
 BUILD AND TEST OK
 ```
 
-## Документация
+## Documentation
 
-- [docs/HANDOFF.md](docs/HANDOFF.md) — статус, решения, ограничения, следующий шаг.
-- [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md) — что проверить на Aspire 1640
-  и какие логи вернуть.
-- [docs/NDIS_ABI.md](docs/NDIS_ABI.md) — что и как сверено с WDK.
-- [docs/reference/NOTES.md](docs/reference/NOTES.md) — происхождение и sha256
-  справочных выдержек из `iwi(4)`.
+The project documentation in `docs/` is written in Russian; the README and the release notes are bilingual with English as the primary language.
 
-## Ограничения
+- [docs/HANDOFF.md](docs/HANDOFF.md) — status, decisions, limitations, next step.
+- [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md) — what to verify on the
+  Aspire 1640 and which logs to send back.
+- [docs/NDIS_ABI.md](docs/NDIS_ABI.md) — what was checked against the WDK and how.
+- [docs/reference/NOTES.md](docs/reference/NOTES.md) — provenance and sha256 of
+  the `iwi(4)` reference excerpts.
 
-- Железо не используется: нет BAR0, EEPROM, прошивки, прерываний и колец.
-- OID-запросы отвечают `NDIS_STATUS_NOT_SUPPORTED`; `WlanSvc` не увидит адаптер.
-- ABI NDIS подтверждён сверкой с заголовками, но не загрузкой на Windows —
-  первый тест на ноутбуке это проверяет (`docs/TEST_CHECKLIST.md`, §2).
-- `iwi2200.inf` рассчитан на `testsigning`; подпись в Linux не выполнялась.
+## Limitations
 
-Проект распространяется по лицензии MIT — текст в [LICENSE](LICENSE).
-Регистровая карта `src/hal/iwi_regs.h` и справочные выдержки в
-`docs/reference/iwi/` — BSD-2-Clause, © Damien Bergamini (см.
+- No hardware involved: no BAR0, EEPROM, firmware, interrupts or rings.
+- OID requests answer `NDIS_STATUS_NOT_SUPPORTED`; `WlanSvc` will not see an adapter.
+- The NDIS ABI is verified against the headers but not by loading on Windows —
+  the first laptop test checks exactly that ([docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md), §2).
+- `iwi2200.inf` expects `testsigning`; no signature was produced on Linux.
+
+The project is distributed under the MIT licence — see [LICENSE](LICENSE).
+The register map `src/hal/iwi_regs.h` and the reference excerpts in
+`docs/reference/iwi/` are BSD-2-Clause, © Damien Bergamini (see
 [docs/reference/NOTES.md](docs/reference/NOTES.md)).

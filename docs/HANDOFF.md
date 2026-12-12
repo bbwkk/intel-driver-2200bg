@@ -70,7 +70,8 @@ INF lint     : OK (inf/inf_lint.py --strict)
 ```
 
 Публикация: релиз **v0.1.0** (prerelease) с zip-пакетом, `.sys`, `.inf`,
-`iwi2200-diag.exe` и `sha256sums.txt` —
+`iwi2200-diag.exe` и `sha256sums.txt`. README и описания релизов — двуязычные
+(английский основной, русский вторым), документация в `docs/` — на русском. Релиз:
 https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0
 
 ## 3. Принятые решения
