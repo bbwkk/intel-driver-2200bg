@@ -1,0 +1,310 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# build/build_and_test.sh - the mandatory verification loop of this project.
+#
+#   1. build and run the native unit tests (ASan + UBSan, 100 % green),
+#   2. cross compile iwi2200.sys for x86 (Windows 7 x86, the reference laptop)
+#      and for x64, both with -Wall -Wextra -Werror,
+#   3. compile the "registration disabled" variant as an ABI escape hatch,
+#   4. cross-check src/hal/iwi_regs.h against the vendored iwi(4) sources,
+#   5. lint inf/iwi2200.inf,
+#   6. assemble dist/ (driver, INF, diagnostics, helper scripts, sha256).
+#
+# Everything runs on a plain Ubuntu/Debian x86_64 host without root; when the
+# host has no compiler the project-local .toolchain from
+# build/bootstrap_toolchain.sh is used instead.
+#
+# Environment overrides:
+#   CC / CROSS_CC_X86 / CROSS_CC_X64   compilers
+#   SKIP_TESTS=1                       skip step 1 (never for a commit)
+#   NO_STRICT_INF=1                    downgrade INF linter warnings
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD="${BUILD_DIR:-$ROOT/build}"
+DIST="$ROOT/dist"
+TOOLCHAIN="$ROOT/.toolchain"
+VERSION="0.1.0.0"
+
+STEP_LOG="$BUILD/steps.log"
+
+if [ -t 1 ]; then
+    C_INFO=$'\033[1;34m'; C_OK=$'\033[1;32m'; C_ERR=$'\033[1;31m'; C_OFF=$'\033[0m'
+else
+    C_INFO=''; C_OK=''; C_ERR=''; C_OFF=''
+fi
+
+step() {
+    printf '%s==> %s%s\n' "$C_INFO" "$*" "$C_OFF"
+    printf '%s\n' "$*" >>"$STEP_LOG"
+}
+info() { printf '    %s\n' "$*"; }
+die()  { printf '%sERROR: %s%s\n' "$C_ERR" "$*" "$C_OFF" >&2; exit 1; }
+
+mkdir -p "$BUILD"
+: >"$STEP_LOG"
+
+# ---------------------------------------------------------------------------
+# Toolchain discovery
+# ---------------------------------------------------------------------------
+pick() { # pick <env override> <name...>
+    local override="$1"; shift
+    if [ -n "$override" ]; then printf '%s' "$override"; return 0; fi
+    local candidate
+    for candidate in "$@"; do
+        if command -v "$candidate" >/dev/null 2>&1; then printf '%s' "$candidate"; return 0; fi
+    done
+    return 1
+}
+
+NATIVE_CC="$(pick "${CC:-}" gcc cc clang || true)"
+if [ -z "$NATIVE_CC" ] && [ -x "$TOOLCHAIN/bin/gcc" ]; then
+    NATIVE_CC="$TOOLCHAIN/bin/gcc"
+fi
+MINGW32_CC="$(pick "${CROSS_CC_X86:-}" i686-w64-mingw32-gcc || true)"
+if [ -z "$MINGW32_CC" ] && [ -x "$TOOLCHAIN/bin/i686-w64-mingw32-gcc" ]; then
+    MINGW32_CC="$TOOLCHAIN/bin/i686-w64-mingw32-gcc"
+fi
+MINGW64_CC="$(pick "${CROSS_CC_X64:-}" x86_64-w64-mingw32-gcc || true)"
+if [ -z "$MINGW64_CC" ] && [ -x "$TOOLCHAIN/bin/x86_64-w64-mingw32-gcc" ]; then
+    MINGW64_CC="$TOOLCHAIN/bin/x86_64-w64-mingw32-gcc"
+fi
+DLLTOOL32="$(pick "" i686-w64-mingw32-dlltool || true)"
+DLLTOOL64="$(pick "" x86_64-w64-mingw32-dlltool || true)"
+
+if [ -z "$NATIVE_CC" ]; then
+    die "no native C compiler (install gcc, or run build/bootstrap_toolchain.sh)"
+fi
+if [ -z "$MINGW32_CC" ] || [ -z "$MINGW64_CC" ]; then
+    die "no MinGW-w64 cross compiler (install gcc-mingw-w64, or run build/bootstrap_toolchain.sh)"
+fi
+if [ -z "$DLLTOOL32" ] && [ -x "$TOOLCHAIN/bin/dlltool32" ]; then DLLTOOL32="$TOOLCHAIN/bin/dlltool32"; fi
+if [ -z "$DLLTOOL64" ] && [ -x "$TOOLCHAIN/bin/dlltool64" ]; then DLLTOOL64="$TOOLCHAIN/bin/dlltool64"; fi
+[ -n "$DLLTOOL32" ] || die "i686-w64-mingw32-dlltool not found"
+[ -n "$DLLTOOL64" ] || die "x86_64-w64-mingw32-dlltool not found"
+
+if [ -n "${MINGW_DDK_INCLUDE:-}" ]; then
+    DDK_INCLUDE="$MINGW_DDK_INCLUDE"
+elif [ -d "$TOOLCHAIN/sysroot/usr/share/mingw-w64/include/ddk" ]; then
+    DDK_INCLUDE="$TOOLCHAIN/sysroot/usr/share/mingw-w64/include/ddk"
+else
+    DDK_INCLUDE="$("$MINGW32_CC" -print-sysroot)/usr/share/mingw-w64/include/ddk"
+fi
+[ -d "$DDK_INCLUDE" ] || die "MinGW DDK headers not found (looked in $DDK_INCLUDE)"
+
+RUNNER=()
+SAN_RUNTIME=""
+if [ -d "$TOOLCHAIN/sysroot/usr/lib/x86_64-linux-gnu" ]; then
+    SAN_RUNTIME="$TOOLCHAIN/sysroot/usr/lib/x86_64-linux-gnu:$TOOLCHAIN/sysroot/lib/x86_64-linux-gnu"
+fi
+
+step "toolchain"
+info "native : $("$NATIVE_CC" --version | head -n 1)"
+info "x86    : $("$MINGW32_CC" --version | head -n 1)"
+info "x64    : $("$MINGW64_CC" --version | head -n 1)"
+info "ddk    : $DDK_INCLUDE"
+info "python : $(python3 --version 2>&1)"
+{
+    echo "build date      : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "native compiler : $("$NATIVE_CC" --version | head -n 1)"
+    echo "x86 compiler    : $("$MINGW32_CC" --version | head -n 1)"
+    echo "x64 compiler    : $("$MINGW64_CC" --version | head -n 1)"
+    echo "ddk headers     : $DDK_INCLUDE"
+    echo "uname           : $(uname -a)"
+} >"$BUILD/env_report.txt"
+
+CFLAGS_NATIVE_BASE="-std=c11 -Wall -Wextra -Werror -O1 -g -fno-omit-frame-pointer"
+CFLAGS_NATIVE_SAN="-fsanitize=address,undefined -no-pie"
+CFLAGS_KERNEL="-std=c11 -Wall -Wextra -Werror -O2 -fno-builtin -fno-stack-protector -D_WIN32_WINNT=0x0601 -D_IWI2200_KERNEL=1"
+
+# ---------------------------------------------------------------------------
+# 1. native unit tests
+# ---------------------------------------------------------------------------
+if [ "${SKIP_TESTS:-0}" != "1" ]; then
+    step "unit tests (ASan + UBSan)"
+    TEST_BIN="$BUILD/unit_tests"
+    # shellcheck disable=SC2086
+    "$NATIVE_CC" $CFLAGS_NATIVE_BASE $CFLAGS_NATIVE_SAN \
+        -I"$ROOT/src/common" -I"$ROOT/src/ndis" -I"$ROOT/tests" \
+        "$ROOT"/src/common/*.c "$ROOT"/tests/*.c \
+        -o "$TEST_BIN"
+
+    TEST_LOG="$BUILD/unit_tests.log"
+    if [ -n "$SAN_RUNTIME" ]; then
+        LD_LIBRARY_PATH="$SAN_RUNTIME${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            "$TEST_BIN" >"$TEST_LOG" 2>&1 || {
+                tail -n 40 "$TEST_LOG" >&2
+                die "unit tests failed (full log: $TEST_LOG)"
+            }
+    else
+        "$TEST_BIN" >"$TEST_LOG" 2>&1 || {
+            tail -n 40 "$TEST_LOG" >&2
+            die "unit tests failed (full log: $TEST_LOG)"
+        }
+    fi
+    grep -q "RESULT: PASS" "$TEST_LOG" || die "unit tests did not report PASS"
+    info "$(grep -E '^[0-9]+ assertions' "$TEST_LOG" | tail -n 1)"
+else
+    step "unit tests skipped (SKIP_TESTS=1)"
+fi
+
+# ---------------------------------------------------------------------------
+# 2. cross compile the NDIS miniport
+# ---------------------------------------------------------------------------
+build_driver() { # build_driver <arch> <cc> <dlltool> <entry> <outdir> <register>
+    local arch="$1" cc="$2" dlltool="$3" entry="$4" outdir="$5" reg="$6"
+    local objdir="$BUILD/obj_$arch"
+    local implibdir="$BUILD/imports_$arch"
+    local defsuffix="" src=""
+
+    [ "$arch" = "x86" ] || defsuffix="64"
+
+    rm -rf "$objdir" "$implibdir"
+    mkdir -p "$objdir" "$implibdir" "$outdir"
+
+    "$dlltool" -k -d "$ROOT/src/ndis/imports/ntoskrnl$defsuffix.def" \
+        -l "$implibdir/libntoskrnl.a"
+    "$dlltool" -k -d "$ROOT/src/ndis/imports/ndis$defsuffix.def" \
+        -l "$implibdir/libndis.a"
+
+    for src in "$ROOT"/src/ndis/*.c "$ROOT"/src/common/*.c; do
+        # shellcheck disable=SC2086
+        "$cc" $CFLAGS_KERNEL -DIWI2200_NDIS_REGISTER="$reg" \
+            -I"$ROOT/src/ndis" -I"$ROOT/src/common" -I"$ROOT/src/hal" \
+            -I"$DDK_INCLUDE" \
+            -c "$src" -o "$objdir/$(basename "${src%.c}").o"
+    done
+
+    "$cc" -shared -nostdlib -Wl,--subsystem,native \
+        -Wl,--entry,"$entry" -Wl,--disable-stdcall-fixup \
+        -Wl,--no-insert-timestamp \
+        -o "$outdir/iwi2200.sys" "$objdir"/*.o \
+        -L"$implibdir" -lndis -lntoskrnl
+
+    local expect=(--expect-machine "$arch" --expect-import ntoskrnl.exe)
+    if [ "$reg" = "1" ]; then
+        expect+=(--expect-import ndis.sys)
+    fi
+    python3 "$ROOT/tools/pe_check.py" "$outdir/iwi2200.sys" "${expect[@]}"
+}
+
+step "cross compile driver (x86, Windows 7)"
+build_driver x86 "$MINGW32_CC" "$DLLTOOL32" "_DriverEntry@8" "$BUILD/sys_x86" 1
+info "build/sys_x86/iwi2200.sys ($(stat -c '%s' "$BUILD/sys_x86/iwi2200.sys") bytes)"
+
+step "cross compile driver (x64, portability check)"
+build_driver x64 "$MINGW64_CC" "$DLLTOOL64" "DriverEntry" "$BUILD/sys_x64" 1
+info "build/sys_x64/iwi2200.sys ($(stat -c '%s' "$BUILD/sys_x64/iwi2200.sys") bytes)"
+
+step "cross compile registration-disabled variant (x86, escape hatch)"
+build_driver x86 "$MINGW32_CC" "$DLLTOOL32" "_DriverEntry@8" "$BUILD/sys_x86_inert" 0
+info "build/sys_x86_inert/iwi2200.sys (no NDIS import, not shipped)"
+
+# ---------------------------------------------------------------------------
+# 3. diagnostics tool (user mode, builds only when present)
+# ---------------------------------------------------------------------------
+if [ -f "$ROOT/tools/iwi2200_diag.c" ]; then
+    step "user mode diagnostic tool (iwi2200-diag.exe)"
+    mkdir -p "$BUILD/tools"
+    # shellcheck disable=SC2086
+    "$MINGW32_CC" -std=c11 -Wall -Wextra -Werror -O2 -D_WIN32_WINNT=0x0601 \
+        -c "$ROOT/tools/iwi2200_diag.c" -o "$BUILD/tools/iwi2200_diag.o"
+    "$MINGW32_CC" -o "$BUILD/tools/iwi2200-diag.exe" \
+        "$BUILD/tools/iwi2200_diag.o" \
+        -lsetupapi -ladvapi32 -luser32 -lversion
+    info "build/tools/iwi2200-diag.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-diag.exe") bytes)"
+else
+    step "diagnostic tool skipped (tools/iwi2200_diag.c absent)"
+fi
+
+# ---------------------------------------------------------------------------
+# 4. register map cross-check
+# ---------------------------------------------------------------------------
+step "register map cross-check against iwi(4)"
+python3 "$ROOT/tools/verify_regs.py" || die "register map drifted from iwi(4)"
+
+# ---------------------------------------------------------------------------
+# 5. INF lint
+# ---------------------------------------------------------------------------
+step "INF lint"
+LINT_ARGS=(inf/iwi2200.inf)
+if [ "${NO_STRICT_INF:-0}" != "1" ]; then LINT_ARGS+=(--strict); fi
+if ! python3 "$ROOT/inf/inf_lint.py" "${LINT_ARGS[@]}"; then
+    die "INF lint failed"
+fi
+
+# ---------------------------------------------------------------------------
+# 6. package dist/
+# ---------------------------------------------------------------------------
+step "package dist/"
+rm -rf "$DIST"
+mkdir -p "$DIST"
+cp "$BUILD/sys_x86/iwi2200.sys" "$DIST/iwi2200.sys"
+cp "$BUILD/sys_x64/iwi2200.sys" "$DIST/iwi2200-x64.sys"
+cp "$ROOT/inf/iwi2200.inf" "$DIST/iwi2200.inf"
+cp "$ROOT"/scripts/windows/*.bat "$DIST/"
+if [ -f "$BUILD/tools/iwi2200-diag.exe" ]; then
+    cp "$BUILD/tools/iwi2200-diag.exe" "$DIST/iwi2200-diag.exe"
+fi
+chmod 644 "$DIST/iwi2200.inf" "$DIST/"*.bat
+chmod 755 "$DIST/iwi2200.sys" "$DIST/iwi2200-x64.sys"
+
+cat >"$DIST/README-INSTALL.txt" <<EOF
+iwi2200 NDIS 6.20 Native 802.11 miniport, version $VERSION
+Built $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -s)/$(uname -m)
+
+Contents
+  iwi2200.sys        x86 build for Windows 7 x86 (Acer Aspire 1640 target)
+  iwi2200-x64.sys    x64 build, portability check only - do NOT install it
+                     on a 32-bit machine
+  iwi2200.inf        NDIS 6.20 installation file (PCI\VEN_8086&DEV_4220)
+  iwi2200-diag.exe   user mode diagnostics (adapter, driver, service)
+  install.bat        elevated installer: testsigning + pnputil
+  uninstall.bat      removes the driver package and the iwi2200 service
+  collect-logs.bat   gathers driver state, BugCheck events and DebugView log
+
+Stage 0 (this build)
+  The driver registers with NDIS and logs to DebugView, but its hardware
+  layer is not implemented yet, so MiniportInitializeEx reports
+  NDIS_STATUS_NOT_SUPPORTED and the adapter stays down.  Device Manager will
+  show "This device cannot start (Code 10)" - expected for milestone 0.
+  No MMIO, DMA or firmware code is present, so it cannot blue-screen the
+  machine.  See docs/TEST_CHECKLIST.md for the exact log lines to capture.
+
+Install on Windows 7 x86
+  1. Copy this directory to the laptop (for example C:\iwi2200).
+  2. Right click install.bat - "Run as administrator" (it enables test
+     signing and runs: pnputil -i -a iwi2200.inf).
+  3. Reboot, start DebugView as administrator (Capture Kernel + Enable
+     Verbose Kernel Output), then start the device in Device Manager.
+  4. Run collect-logs.bat and send logs/ to the developer.
+
+Rollback
+  uninstall.bat (or Device Manager -> Roll Back Driver)
+  bcdedit /set testsigning off
+EOF
+chmod 644 "$DIST/README-INSTALL.txt"
+
+{
+    echo "# sha256 of the package files"
+    (cd "$DIST" && sha256sum iwi2200.sys iwi2200-x64.sys iwi2200.inf \
+        iwi2200-diag.exe *.bat README-INSTALL.txt 2>/dev/null)
+} >"$DIST/sha256sums.txt" || true
+
+ARCHIVE="$DIST/iwi2200-ndis620-$VERSION.tar.gz"
+PACKAGE_FILES=(iwi2200.sys iwi2200-x64.sys iwi2200.inf install.bat
+    uninstall.bat collect-logs.bat README-INSTALL.txt sha256sums.txt)
+if [ -f "$DIST/iwi2200-diag.exe" ]; then PACKAGE_FILES+=(iwi2200-diag.exe); fi
+tar -czf "$ARCHIVE" -C "$DIST" "${PACKAGE_FILES[@]}"
+info "archive: dist/$(basename "$ARCHIVE")"
+
+step "summary"
+info "unit tests   : $([ "${SKIP_TESTS:-0}" = "1" ] && echo skipped || echo PASS)"
+info "driver x86   : $(stat -c '%s' "$BUILD/sys_x86/iwi2200.sys") bytes"
+info "driver x64   : $(stat -c '%s' "$BUILD/sys_x64/iwi2200.sys") bytes"
+info "registers    : $(python3 "$ROOT/tools/verify_regs.py" | grep -E 'constants verified' | head -n 1)"
+info "INF lint     : OK"
+info "package      : $DIST"
+printf '%sBUILD AND TEST OK%s\n' "$C_OK" "$C_OFF"
+exit 0
