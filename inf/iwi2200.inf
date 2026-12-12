@@ -1,0 +1,147 @@
+;==============================================================================
+; iwi2200.inf
+;
+; Intel(R) PRO/Wireless 2200BG Network Connection
+; Hardware ID: PCI\VEN_8086&DEV_4220  (Intel 2200BG, "Calexico2")
+;
+; NDIS 6.20 Native 802.11 (ExtSTA) miniport for Windows 7 / 8 / 8.1 / 10 / 11,
+; x86 and x64.
+;
+; Encoding: pure ASCII (7-bit), no BOM, LF line endings.
+; Windows accepts ASCII INF files, so ASCII is used here to avoid any
+; UTF-16LE/BOM or ANSI code-page dependency. Do not add non-ASCII text.
+;
+; Requirements sources (verified 2026-12-12):
+;  [1] NDIS_MEDIUM enumeration: NdisMediumNative802_11 = 16,
+;      NdisMedium802_5 (Token Ring) = 1.
+;      https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddndis/ne-ntddndis-_ndis_medium
+;  [2] OID_GEN_MEDIA_SUPPORTED: NdisMediumNative802_11 is the media type for
+;      miniports that conform to the Native 802.11 interface.
+;      https://learn.microsoft.com/en-us/windows-hardware/drivers/network/oid-gen-media-supported
+;  [3] OID_GEN_PHYSICAL_MEDIUM: NdisPhysicalMediumNative802_11.
+;      https://learn.microsoft.com/en-us/windows-hardware/drivers/network/oid-gen-physical-medium
+;  [4] NDIS interface types: IF_TYPE_IEEE80211 = 71.
+;      https://learn.microsoft.com/en-us/windows-hardware/drivers/network/ndis-interface-types
+;  [5] Specifying Binding Interfaces: UpperRange "ndis5", LowerRange "Wlan"
+;      (lower edge for a native 802.11 wireless LAN adapter).
+;      https://learn.microsoft.com/en-us/windows-hardware/drivers/network/specifying-binding-interfaces
+;  [6] Standardized INF Keywords for Network Devices: *IfType, *MediaType and
+;      *PhysicalMediaType are mandatory for connectionless NDIS 6.x miniports;
+;      if missing, NDIS does not call MiniportInitializeEx.
+;      https://learn.microsoft.com/en-us/windows-hardware/drivers/network/standardized-inf-keywords-for-network-devices
+;  [7] Installation Requirements for Network Adapters: Class=Net,
+;      ClassGUID, Characteristics, BusType, CopyFiles, Services, [Strings].
+;      https://learn.microsoft.com/en-us/windows-hardware/drivers/network/installation-requirements-for-network-adapters
+;  [8] NDIS versions overview: Windows 7 ships NDIS 6.20; 6.20 == 0x00060014.
+;      https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions
+;  [9] WDK WLAN INF example netrtwlans.inf: *IfType=71, *MediaType=16,
+;      *PhysicalMediaType=9, UpperRange="ndis5", LowerRange="wlan,...".
+;      https://github.com/microsoft/Windows-driver-samples/blob/main/network/wlan/WDI/PLATFORM/WinInf/SDIO/x64/netrtwlans.inf
+; [10] Shipping Windows 7 Atheros Native 802.11 INF (netathr.inf): same
+;      *IfType/*MediaType/*PhysicalMediaType triple, Ndi\Interfaces bindings,
+;      ServiceBinary=%12%\*.sys. It uses no *NdisVersion key.
+;      https://contents.driverguide.com/content.php?id=2098511&path=netathr.inf
+;
+; Notes:
+;  - *MediaType MUST be 16. The value 1 is NdisMedium802_5 (Token Ring) and
+;    would prevent Native 802.11 registration (see [1], [2]).
+;  - There is no "*NativeWiFi" INF keyword in the WDK keyword set. Native
+;    802.11 mode is selected by the *IfType/*MediaType/*PhysicalMediaType
+;    triple plus LowerRange="wlan" (see [5], [6], [9], [10]).
+;  - *NdisVersion is not required for NDIS 6.x registration because the driver
+;    reports 6.20 in NDIS_MINIPORT_DRIVER_CHARACTERISTICS (see [8]); it is kept
+;    as an informational adapter value because the project specification asks
+;    for it.
+;  - Virtual WiFi ("vwifi") and netvwifibus.inf are intentionally not used:
+;    this driver implements ExtSTA only.
+;==============================================================================
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = Net
+ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderStr%
+DriverVer   = 12/12/2026,0.1.0.0
+CatalogFile = iwi2200.cat
+PnpLockdown = 1
+
+; PnP adapter: hide it from the "Add Hardware" / legacy device list [7].
+[ControlFlags]
+ExcludeFromSelect = PCI\VEN_8086&DEV_4220
+
+[Manufacturer]
+%IntelStr% = IWI2200, NTx86, NTamd64
+
+[IWI2200.NTx86]
+%IWI2200.DeviceDesc% = IWI2200.ndi, PCI\VEN_8086&DEV_4220
+
+[IWI2200.NTamd64]
+%IWI2200.DeviceDesc% = IWI2200.ndi, PCI\VEN_8086&DEV_4220
+
+;------------------------------------------------------------------------------
+; DDInstall (function driver)
+; Characteristics = NCF_PHYSICAL (0x04) | NCF_HAS_UI (0x80) = 0x84 [7].
+; BusType = 5 is PCI [7].
+;------------------------------------------------------------------------------
+[IWI2200.ndi]
+Characteristics    = 0x84                 ; NCF_PHYSICAL | NCF_HAS_UI [7]
+BusType            = 5                    ; PCI [7]
+*IfType            = 71                   ; IF_TYPE_IEEE80211 [4]
+*MediaType         = 16                   ; NdisMediumNative802_11 [1][2]
+*PhysicalMediaType = 9                    ; NdisPhysicalMediumNative802_11 [3]
+*NdisVersion       = 0x00060014           ; NDIS 6.20 [8]
+AddReg             = IWI2200.ndi.reg
+CopyFiles          = IWI2200.CopyFiles
+
+;------------------------------------------------------------------------------
+; Ndi key: service name and binding interfaces [5][7].
+; UpperRange "ndis5" lets the NDIS protocol stack bind above the miniport;
+; LowerRange "wlan" marks the lower edge as a native 802.11 WLAN adapter.
+;------------------------------------------------------------------------------
+[IWI2200.ndi.reg]
+HKR, Ndi,            Service,    0, "iwi2200"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "wlan"
+
+;------------------------------------------------------------------------------
+; Service
+; AddService flag 2 = SPSVCINST_ASSOCSERVICE: this is the device function
+; driver. ServiceType 1 = SERVICE_KERNEL_DRIVER, StartType 3 =
+; SERVICE_DEMAND_START, ErrorControl 1 = SERVICE_ERROR_NORMAL.
+;------------------------------------------------------------------------------
+[IWI2200.ndi.Services]
+AddService = iwi2200, 2, IWI2200.Service
+
+[IWI2200.Service]
+DisplayName    = %IWI2200.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\iwi2200.sys
+LoadOrderGroup = NDIS
+
+;------------------------------------------------------------------------------
+; File copy
+;------------------------------------------------------------------------------
+[IWI2200.CopyFiles]
+iwi2200.sys,,,2
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+iwi2200.sys = 1
+
+[DestinationDirs]
+DefaultDestDir     = 12
+IWI2200.CopyFiles = 12
+
+;------------------------------------------------------------------------------
+; Localizable strings. ASCII only; non-ASCII text is not used anywhere.
+;------------------------------------------------------------------------------
+[Strings]
+ProviderStr         = "Intel Corporation"
+IntelStr            = "Intel Corporation"
+IWI2200.DeviceDesc  = "Intel(R) PRO/Wireless 2200BG Network Connection"
+IWI2200.ServiceDesc = "Intel(R) PRO/Wireless 2200BG Native 802.11 Driver"
+DiskName            = "Intel PRO/Wireless 2200BG Driver Disk"
