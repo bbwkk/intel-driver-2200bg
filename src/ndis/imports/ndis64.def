@@ -1,0 +1,8 @@
+; x64 variant: the x64 calling convention has no name decoration.
+LIBRARY ndis.sys
+EXPORTS
+NdisMRegisterMiniportDriver
+NdisMDeregisterMiniportDriver
+NdisMSetMiniportAttributes
+NdisMGetDeviceProperty
+NdisMSleep

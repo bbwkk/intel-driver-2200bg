@@ -1,0 +1,8 @@
+; Import library for the x86 NDIS 6.20 miniport exports used by iwi2200.sys.
+LIBRARY ndis.sys
+EXPORTS
+NdisMRegisterMiniportDriver@20
+NdisMDeregisterMiniportDriver@4
+NdisMSetMiniportAttributes@8
+NdisMGetDeviceProperty@24
+NdisMSleep@4

@@ -1,0 +1,12 @@
+; Import library for the x86 Windows 7 kernel exports used by iwi2200.sys.
+; dlltool -k is used when building it: the @N suffix is a stdcall decoration
+; needed by the linker, while the PE import name stays undecorated because
+; ntoskrnl.exe exports the plain names.
+LIBRARY ntoskrnl.exe
+EXPORTS
+DbgPrintEx
+ExAllocatePoolWithTag@12
+ExFreePoolWithTag@8
+RtlCopyMemory@12
+RtlFillMemory@12
+RtlZeroMemory@8
