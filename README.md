@@ -203,6 +203,9 @@ iwi2200-setup-0.2.0.exe /S
 "C:\Program Files\iwi2200\uninstall.exe" /S
 ```
 
+`/S` suppresses the wizard pages, but Windows can still ask to confirm the
+unsigned driver; a failed bind still opens a message box.
+
 The script installer (`install.bat`) performs the same steps; the manual commands are:
 
 ```cmd

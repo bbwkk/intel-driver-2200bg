@@ -392,6 +392,8 @@ Install with the graphical installer (recommended)
      service; it does not remove the official Intel NETw2v32 package.
   Silent mode:  iwi2200-setup-$PRODUCT_VERSION.exe /S
                 "C:\Program Files\iwi2200\uninstall.exe" /S
+  /S suppresses the wizard pages, but Windows can still ask to confirm the
+  unsigned driver; a failed bind still opens a message box.
 
 Install on Windows 7 x86 with the scripts
   1. Copy this directory to the laptop (for example C:\iwi2200).

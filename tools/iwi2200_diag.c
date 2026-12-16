@@ -2501,7 +2501,7 @@ static void print_stage1_marker(void)
     rc = RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200Stage1Result",
                       RRF_RT_REG_SZ, &type, text, &text_size);
     if (rc != ERROR_SUCCESS) {
-        field("Stage 1 result", "not recorded (Stage 0 driver or init not reached)");
+        field("Stage 1 result", "not recorded (old driver or init not reached)");
         return;
     }
     {

@@ -89,7 +89,7 @@ int main(void)
 
     printf("INF        : %ls\n", inf);
     printf("hardware ID: %ls\n", IWI2200_HARDWARE_ID);
-    printf("forcing the Stage 0 driver package onto the adapter ...\n\n");
+    printf("forcing the iwi2200 driver package onto the adapter ...\n\n");
     printf("This replaces any driver already bound to the adapter.\n");
     printf("If Windows asks whether to install an unverified driver, choose\n");
     printf("\"Install this driver software anyway\".\n\n");
@@ -103,8 +103,8 @@ int main(void)
     if (ok) {
         printf("The driver package is bound to the 2200BG adapter.\n");
         printf("Reboot: %s.\n", reboot_required ? "required" : "recommended");
-        printf("\nStage 0 keeps the adapter down on purpose: Device Manager\n");
-        printf("will report code 10.  Run iwi2200-diag.exe and collect-logs.bat.\n");
+        printf("\nThis build keeps the adapter down on purpose: Device Manager\n");
+        printf("will report code 10.  Run iwi2200-diag.exe and iwi2200-report.exe.\n");
         return 0;
     }
 
