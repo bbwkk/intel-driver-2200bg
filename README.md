@@ -96,7 +96,7 @@ cannot drift apart.
 
 | Stage | Scope | State |
 | --- | --- | --- |
-| 0 | Toolchain, NDIS 6.20 skeleton, INF, register map, build/tests | Done (hardware check pending) |
+| 0 | Toolchain, NDIS 6.20 skeleton, INF, register map, build/tests | Done; hardware-verified on Acer Aspire 1640 (Windows 7 SP1 x86), 2026-12-16 |
 | 1 | PCI BAR0, chip reset, MAC from EEPROM | Not started |
 | 2 | `ipw2200-bss.fw`, ISR/DPC, RF-kill | Not started |
 | 3 | DMA rings, scanning, `OID_DOT11_ENUM_BSS_LIST` | Not started |
