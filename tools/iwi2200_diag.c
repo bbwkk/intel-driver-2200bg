@@ -2480,6 +2480,54 @@ static void print_driver_entry_marker(void)
     }
 }
 
+/*
+ * Stage 1 leaves its read-only BAR0/EEPROM probe result in the service key.
+ * A missing value means either an old Stage 0 driver or that
+ * MiniportInitializeEx was never reached (for example on a root-enumerated
+ * test device, which fails with CM_PROB_FAILED_ADD before start).
+ */
+static void print_stage1_marker(void)
+{
+    const wchar_t *path = L"SYSTEM\\CurrentControlSet\\Services\\iwi2200";
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    DWORD type = 0;
+    wchar_t text[128];
+    DWORD text_size = sizeof(text);
+    LONG rc;
+
+    section("[3b] Stage 1 hardware probe");
+
+    rc = RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200Stage1Result",
+                      RRF_RT_REG_SZ, &type, text, &text_size);
+    if (rc != ERROR_SUCCESS) {
+        field("Stage 1 result", "not recorded (Stage 0 driver or init not reached)");
+        return;
+    }
+    {
+        char utf8[256];
+        to_utf8(text, utf8, sizeof utf8);
+        field("Stage 1 result", utf8);
+    }
+
+    text_size = sizeof(text);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200Mac",
+                     RRF_RT_REG_SZ, &type, text, &text_size) == ERROR_SUCCESS) {
+        char utf8[128];
+        to_utf8(text, utf8, sizeof utf8);
+        field("EEPROM MAC", utf8);
+    }
+
+    size = sizeof(value);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200Bar0Length",
+                     RRF_RT_REG_DWORD, &type, &value, &size) == ERROR_SUCCESS) {
+        char buffer[64];
+        snprintf(buffer, sizeof buffer, "0x%08lx (%lu bytes)",
+                 (unsigned long)value, (unsigned long)value);
+        field("BAR0 length", buffer);
+    }
+}
+
 /* ------------------------------------------------------------------------- */
 /* Driver file                                                               */
 /* ------------------------------------------------------------------------- */
@@ -3147,6 +3195,7 @@ int main(void)
     }
     check_service();
     print_driver_entry_marker();
+    print_stage1_marker();
     check_driver_file();
     check_ndis();
     exit_code = print_summary();

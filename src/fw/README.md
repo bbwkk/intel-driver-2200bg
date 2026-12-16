@@ -5,7 +5,7 @@ every resume from sleep it needs `ipw2200-bss.fw` (version 3.1) pushed into
 the chip as three pieces — bootcode, ucode and main — before it will answer
 any command.
 
-This directory is a placeholder for that loader. Stage 0 deliberately ships
+This directory is a placeholder for that loader. Stage 1 deliberately ships
 no firmware code; the plan agreed with AGENTS.md is:
 
 1. load the image on `PASSIVE_LEVEL` (`ZwCreateFile` on

@@ -6,7 +6,7 @@
   [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
   [![Platform](https://img.shields.io/badge/platform-Windows%207%E2%80%9311%20x86%2Fx64-0078d4?style=flat-square)](#supported-hardware)
   [![NDIS](https://img.shields.io/badge/NDIS-6.20%20Native%20802.11-2b6cb0?style=flat-square)](#why-a-hand-written-ndis-header)
-  [![Stage](https://img.shields.io/badge/stage-0%20of%206-718096?style=flat-square)](#status)
+  [![Stage](https://img.shields.io/badge/stage-1%20of%206-718096?style=flat-square)](#status)
   [![Release](https://img.shields.io/github/v/release/bbwkk/intel-driver-2200bg?include_prereleases&style=flat-square)](https://github.com/bbwkk/intel-driver-2200bg/releases)
 
   **English** · [Русский](README.ru.md)
@@ -28,17 +28,17 @@ driver is cross compiled with MinGW-w64 for x86 and x64.
 > **Need working Wi-Fi right now?** Use the Microsoft-signed Intel 9.1.2.10
 > driver (`NETw2v32`) from the Microsoft Update Catalog — instructions and
 > hashes are in [docs/OFFICIAL_DRIVER_WIN7.md](docs/OFFICIAL_DRIVER_WIN7.md).
-> This repository is still Stage 0, does not bring Wi-Fi up, and its installer
+> This repository is still Stage 1, does not bring Wi-Fi up, and its installer
 > force-replaces the driver on the adapter (including the working Intel one).
 
 > [!IMPORTANT]
-> This is **Stage 0**: the NDIS 6.20 skeleton, INF, build, tests and register
-> map. The driver registers with NDIS and logs to `DbgView`, but it
-> **deliberately does not touch the hardware**: `MiniportInitializeEx` returns
-> `NDIS_STATUS_NOT_SUPPORTED`, so Device Manager will report "Code 10".
-> There is no MMIO, DMA or firmware code in this binary, so it cannot crash
-> the system. The remaining milestones are tracked in
-> [docs/HANDOFF.md](docs/HANDOFF.md).
+> This is **Stage 1**: the Stage 0 NDIS 6.20 skeleton plus a read-only hardware
+> probe. `MiniportInitializeEx` maps BAR0, resets the 2200BG, reads the station
+> MAC from the serial EEPROM, logs it as `[IWI2200] [info] MAC = ...`, writes
+> it to the service key and unmaps BAR0 again. It still returns
+> `NDIS_STATUS_NOT_SUPPORTED` (Device Manager shows "Code 10") and there is no
+> DMA, firmware or 802.11 state machine yet, so Wi-Fi still does not work. The
+> remaining milestones are tracked in [docs/HANDOFF.md](docs/HANDOFF.md).
 
 ## Supported hardware
 
@@ -71,8 +71,15 @@ cannot drift apart.
 - **Proof of load without DebugView** — `DriverEntry` writes
   `Iwi2200DriverEntryRan`, `Iwi2200BuildStage` and the NDIS registration
   status into the service key; `iwi2200-diag.exe` prints them in
-  `[3a] Driver entry marker`. This matters because DebugView 5.x does not run
-  on Windows 7 (use DebugView 4.81, or rely on the registry marker).
+  `[3a] Driver entry marker`. Stage 1 adds `Iwi2200Stage1Result`,
+  `Iwi2200Bar0Length` and `Iwi2200Mac`, printed in `[3b] Stage 1 hardware
+  probe`. This matters because DebugView 5.x does not run on Windows 7 (use
+  DebugView 4.81, or rely on the registry marker).
+- **Read-only BAR0 reset and EEPROM MAC read** — `src/hal/iwi_hw.c` follows
+  `iwi_reset()`/`iwi_read_prom_word()` from `iwi(4)`: stop the bus master,
+  initialise the clock, soft-reset the chip, clear the NIC memory window and
+  bit-bang the three EEPROM MAC words. A mock register/EEPROM model checks the
+  sequence under ASan/UBSan (`tests/test_iwi_hw.c`).
 - **Unsigned install path that actually binds** — `iwi2200-bind.exe` calls
   `UpdateDriverForPlugAndPlayDevicesW(..., INSTALLFLAG_FORCE)` (the same API
   as `devcon update`), so an unsigned package is not outranked by an existing
@@ -91,13 +98,17 @@ cannot drift apart.
 - **INF linter and diagnostics** — package structure, HwID, service and NDIS
   keyword checks; `iwi2200-diag.exe` reports the adapter, service, problem
   code and driver version on the target machine.
+- **One-click report like GMA 900** — `iwi2200-report.exe` runs the diagnostic
+  tool, collects system/BugCheck/service/setupapi logs and the driver stage
+  markers, and packs everything into one `iwi2200-report-*.zip` (no external
+  ZIP tool needed; the installer also adds a Start Menu shortcut).
 
 ## Status
 
 | Stage | Scope | State |
 | --- | --- | --- |
 | 0 | Toolchain, NDIS 6.20 skeleton, INF, register map, build/tests | Done; hardware-verified on Acer Aspire 1640 (Windows 7 SP1 x86), 2026-12-16 |
-| 1 | PCI BAR0, chip reset, MAC from EEPROM | Not started |
+| 1 | PCI BAR0, chip reset, MAC from EEPROM | Implemented; hardware check pending |
 | 2 | `ipw2200-bss.fw`, ISR/DPC, RF-kill | Not started |
 | 3 | DMA rings, scanning, `OID_DOT11_ENUM_BSS_LIST` | Not started |
 | 4 | Association, TX/RX, DHCP | Not started |
@@ -126,9 +137,9 @@ sudo apt-get install build-essential gcc-mingw-w64-i686 \
 ./build/build_and_test.sh
 ```
 
-The stage 0 build is published in
-[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.2)
-(`iwi2200-setup-0.1.2.exe` and `iwi2200-0.1.2-stage0.zip`).
+The Stage 1 build is published in
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.2.0)
+(`iwi2200-setup-0.2.0.exe` and `iwi2200-0.2.0-stage1.zip`).
 
 The script runs the tests, cross compiles the driver for x86 and x64, checks
 the PE image (subsystem, machine, imports), builds the registration-disabled
@@ -139,17 +150,18 @@ dist/
 ├── iwi2200.sys             NDIS 6.20 miniport, Windows 7 x86
 ├── iwi2200-x64.sys         x64 build (portability check)
 ├── iwi2200.inf             installer, PCI\VEN_8086&DEV_4220
-├── iwi2200-setup-0.1.2.exe graphical installer (NSIS)
+├── iwi2200-setup-0.2.0.exe graphical installer (NSIS)
 ├── iwi2200-diag.exe        diagnostics for the target machine
 ├── iwi2200-bind.exe        force-binds the INF to the 2200BG adapter
 ├── iwi2200-uninstall.exe   native uninstaller used by setup.exe
+├── iwi2200-report.exe      one-click report: diag + logs, packed into a zip
 ├── iwi2200-rootdev.exe     root-enumerated test device (VM only)
 ├── install.bat             script install
 ├── uninstall.bat           removal
 ├── collect-logs.bat        BugCheck + DebugView log collection
 ├── diagnostics.bat         diagnostics with a visible console window
-├── iwi2200-ndis620-0.1.2.0.tar.gz
-├── iwi2200-0.1.2-stage0.zip
+├── iwi2200-ndis620-0.2.0.0.tar.gz
+├── iwi2200-0.2.0-stage1.zip
 └── README-INSTALL.txt
 ```
 
@@ -157,9 +169,9 @@ dist/
 
 | Step | What is checked |
 | --- | --- |
-| Unit tests | `src/common/` under ASan/UBSan, 91 assertions |
+| Unit tests | `src/common/` + `src/hal/iwi_hw.c` under ASan/UBSan, 124 assertions |
 | ABI test | NDIS structure sizes/offsets, `NET_LUID`, status codes |
-| x86 cross build | PE32 native, `-Wall -Wextra -Werror`, `ndis.sys`/`ntoskrnl.exe` imports |
+| x86 cross build | PE32 native, `-Wall -Wextra -Werror`, `ndis.sys`/`ntoskrnl.exe`/`hal.dll` imports |
 | x64 cross build | PE32+ native, same checks |
 | Registration-disabled build | `IWI2200_NDIS_REGISTER=0` escape hatch |
 | Registers | 172 constants against `docs/reference/iwi/if_iwireg.h` |
@@ -170,7 +182,7 @@ dist/
 
 ## Installing on the target machine
 
-1. Copy `iwi2200-setup-0.1.2.exe` to the machine with the 2200BG (the reference
+1. Copy `iwi2200-setup-0.2.0.exe` to the machine with the 2200BG (the reference
    machine is an Acer 1640) and run it. It offers English/Russian UI, enables
    `TESTSIGNING`, stages `iwi2200.inf`, force-binds it with `iwi2200-bind.exe`,
    creates Start Menu shortcuts and registers itself in Programs and Features.
@@ -179,13 +191,15 @@ dist/
 2. Answer **Install this driver software anyway** when Windows asks about the
    unsigned driver, then reboot.
 3. Run `iwi2200-diag.exe` or the Start Menu shortcut **Diagnostics**:
-   `[3a] Driver entry marker` must say `DriverEntry ran: yes`. DebugView is
-   optional (version 4.81 runs on Windows 7; the current 5.x release does not).
+   `[3a] Driver entry marker` must say `DriverEntry ran: yes`, and
+   `[3b] Stage 1 hardware probe` should show `Stage 1 result: ok` plus the
+   EEPROM MAC. DebugView is optional (version 4.81 runs on Windows 7; the
+   current 5.x release does not).
 
 Silent mode and uninstallation:
 
 ```cmd
-iwi2200-setup-0.1.2.exe /S
+iwi2200-setup-0.2.0.exe /S
 "C:\Program Files\iwi2200\uninstall.exe" /S
 ```
 
@@ -202,14 +216,20 @@ iwi2200-bind.exe
 > need the F8 "Disable Driver Signature Enforcement" boot entry. Removal is
 > the Start Menu entry **Uninstall iwi2200 driver**, `uninstall.exe` or
 > `uninstall.bat`; none of them removes the official Intel NETw2v32 package.
-> Stage 0 does not bring Wi-Fi up.
+> Stage 1 does not bring Wi-Fi up.
 
 ## Diagnostics
 
 - `iwi2200-diag.exe` — the `VEN_8086&DEV_4220` adapter, its bound driver and
   version, the device problem code, the `iwi2200` service state and the
   `iwi2200.sys` file; `[3a] Driver entry marker` proves that the kernel loaded
-  the image and ran `DriverEntry`.
+  the image and ran `DriverEntry`, and `[3b] Stage 1 hardware probe` shows the
+  reset/EEPROM result, BAR0 length and MAC address.
+- `iwi2200-report.exe` — **one click**: runs `iwi2200-diag.exe`, collects the
+  same system, BugCheck, service, driver and setupapi data as
+  `collect-logs.bat`, and packs it into `iwi2200-report-YYYYMMDD-HHMMSS.zip`
+  (next to the tool, or on the Desktop if the tool directory is read-only).
+  Send that single zip back. The installer adds a Start Menu shortcut for it.
 - `collect-logs.bat` — writes `systeminfo`, `bcdedit`, BugCheck events
   (Event ID 1001), `pnputil`, `driverquery`, the service configuration and the
   diagnostics output into a timestamped folder, plus `sc start iwi2200` and
@@ -235,6 +255,7 @@ iwi2200-bind.exe
                     ┌─────────▼──────────────────────────┐
                     │  src/hal/ (2200BG registers)       │
                     │  iwi_regs.h ← if_iwireg.h (iwi(4)) │
+                    │  iwi_hw.c  reset + EEPROM bit-bang │
                     └─────────▲──────────────────────────┘
                               │ the same constants
                     ┌─────────┴──────────────────────────┐
@@ -246,9 +267,10 @@ iwi2200-bind.exe
 - **`src/ndis`** — miniport registration and callbacks. The IRQL discipline
   from AGENTS.md: firmware and file I/O at `PASSIVE_LEVEL`, the ISR only
   acknowledges the mask, ring processing happens in the DPC.
-- **`src/hal`** — data and pure functions only: registers, commands,
-  descriptors. Hardware access arrives in Stage 1 together with
-  `NdisMMapIoSpace`.
+- **`src/hal`** — OS-independent hardware logic: the register map plus the
+  reset and serial-EEPROM bit-bang sequence (`iwi_hw.c`). The NDIS layer
+  supplies the MMIO and delay callbacks, which is what makes the same code
+  testable against a mock register file.
 - **`src/common`** — what must work both in the kernel and in the tests: the
   formatter, logging with the ring, MAC/hex/status formatting.
 - **`src/fw`** — firmware loader, Stage 2 (currently only the plan in
@@ -269,12 +291,13 @@ WDK headers; the method and the value table are in
 ```text
 src/common/    formatter, log ring, status names (C11, no OS)
 src/ndis/      DriverEntry, callbacks, ndis_compat.h, import libraries
-src/hal/       2200BG register map (iwi(4)), header-only
+src/hal/       2200BG register map, reset + EEPROM primitives (iwi_hw.c)
 src/fw/        firmware loader (Stage 2)
 inf/           iwi2200.inf + inf_lint.py
 tests/         native tests (ASan/UBSan) and the framework
 tools/         iwi2200_diag.c, iwi2200_bind.c, iwi2200_uninstall.c,
-               iwi2200_rootdev.c, pe_check.py, verify_regs.py, ndis_abi_check.py
+               iwi2200_report.c, zipmini.h, iwi2200_rootdev.c, pe_check.py,
+               verify_regs.py, ndis_abi_check.py
 installer/     iwi2200.nsi (NSIS graphical installer)
 build/         build_and_test.sh, bootstrap_toolchain.sh, bootstrap_nsis.sh
 scripts/       bat_lint.py
@@ -288,11 +311,11 @@ docs/          HANDOFF.md, TEST_CHECKLIST.md, OFFICIAL_DRIVER_WIN7.md,
 ```text
 $ ./build/build_and_test.sh
 ==> unit tests (ASan + UBSan)
-    91 assertions, 0 failures
+    124 assertions, 0 failures
 ==> cross compile driver (x86, Windows 7)
-    build/sys_x86/iwi2200.sys: x86, subsystem native, 2 import(s): ndis.sys, ntoskrnl.exe
+    build/sys_x86/iwi2200.sys: x86, subsystem native, 3 import(s): hal.dll, ndis.sys, ntoskrnl.exe
 ==> cross compile driver (x64, portability check)
-    build/sys_x64/iwi2200.sys: x64, subsystem native, 2 import(s): ndis.sys, ntoskrnl.exe
+    build/sys_x64/iwi2200.sys: x64, subsystem native, 3 import(s): hal.dll, ndis.sys, ntoskrnl.exe
 ==> register map cross-check against iwi(4)
     172 constants verified, 0 mismatch(es)
 ==> INF lint
@@ -300,7 +323,7 @@ iwi2200.inf: OK (0 warning(s))
 ==> batch helper lint
 batch lint: 4 file(s) OK
 ==> build Windows installer (NSIS)
-    installer: dist/iwi2200-setup-0.1.2.exe
+    installer: dist/iwi2200-setup-0.2.0.exe
 BUILD AND TEST OK
 ```
 
@@ -320,10 +343,15 @@ The project documentation in `docs/` is written in Russian; the README and the r
 
 ## Limitations
 
-- No hardware involved: no BAR0, EEPROM, firmware, interrupts or rings.
+- Stage 1 only probes the hardware: BAR0 reset and EEPROM MAC read. There is
+  no firmware, interrupt, DMA ring or 802.11 state machine yet.
+- The Stage 1 hardware path has not been run on a real 2200BG at the time of
+  writing; that is the next laptop test. The VM has no 2200BG, and a
+  root-enumerated test device fails before `MiniportInitializeEx`.
 - OID requests answer `NDIS_STATUS_NOT_SUPPORTED`; `WlanSvc` will not see an adapter.
-- The NDIS ABI is verified against the headers but not by loading on Windows —
-  the first laptop test checks exactly that ([docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md), §2).
+- The NDIS ABI was confirmed on Windows 7 by the Stage 0 hardware test. The
+  new Stage 1 `NdisMMapIoSpace`/`NdisMGetDeviceProperty` imports still need
+  their first load test; see [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md).
 - `iwi2200.inf` expects `testsigning`; no signature was produced on Linux, and
   the INF deliberately carries no `CatalogFile` line while unsigned.
 - Installing this package replaces an existing working driver (for example the

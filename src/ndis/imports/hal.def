@@ -1,0 +1,5 @@
+; Import library for x86 HAL exports used by iwi2200.sys.
+; KeStallExecutionProcessor lives in hal.dll, not ntoskrnl.exe.
+LIBRARY hal.dll
+EXPORTS
+KeStallExecutionProcessor@4

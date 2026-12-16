@@ -1,11 +1,11 @@
 /*
  * src/ndis/driver.c - DriverEntry and the NDIS miniport callbacks.
  *
- * Stage 0 scope (AGENTS.md milestone 0): register a valid NDIS 6.20 miniport
- * driver, answer every mandatory callback, and log what NDIS tells us.  No
- * MMIO access, no DMA, no firmware: MiniportInitializeEx reports that the
- * hardware layer is not implemented yet and returns a clean failure, so this
- * binary can be installed on the test laptop without any chance of a BSOD.
+ * Stage 1 scope (AGENTS.md milestone 1): the NDIS 6.20 skeleton plus a
+ * read-only hardware probe.  MiniportInitializeEx maps BAR0, resets the
+ * 2200BG, reads the station MAC from the serial EEPROM, logs it and unmaps
+ * BAR0 again.  It still returns NDIS_STATUS_NOT_SUPPORTED, so the adapter
+ * stays down: there is no DMA, firmware or 802.11 state machine yet.
  *
  * The callbacks that only need to exist for the registration to be accepted
  * are implemented as explicit no-ops with a log line; they are the seams where
@@ -17,11 +17,18 @@
 
 #include "../common/iwi_log.h"
 #include "../common/iwi_text.h"
+#include "../hal/iwi_hw.h"
 
 #if IWI2200_NDIS_REGISTER
 /* NDIS driver handle returned by NdisMRegisterMiniportDriver(). */
 static NDIS_HANDLE g_iwi_driver_handle = NULL;
 #endif
+
+/* Service key path remembered from DriverEntry; Stage 1 writes the MAC and
+ * probe result there so iwi2200-diag.exe can show them without DebugView. */
+static WCHAR g_iwi_service_key[256];
+static UNICODE_STRING g_iwi_service_key_name;
+static BOOLEAN g_iwi_service_key_valid = FALSE;
 
 /*
  * Log sink: KdPrintEx() equivalent required by AGENTS.md - the network IHV
@@ -56,6 +63,101 @@ static const char *iwi_halt_action_name(NDIS_HALT_ACTION action)
     }
 }
 
+static void iwi_save_service_key(PUNICODE_STRING registry_path)
+{
+    ULONG chars;
+    ULONG i;
+
+    if (g_iwi_service_key_valid || registry_path == NULL ||
+        registry_path->Buffer == NULL) {
+        return;
+    }
+    chars = registry_path->Length / sizeof(WCHAR);
+    if (chars >= (ULONG)(sizeof(g_iwi_service_key) / sizeof(WCHAR))) {
+        chars = (ULONG)(sizeof(g_iwi_service_key) / sizeof(WCHAR)) - 1;
+    }
+    for (i = 0; i < chars; i++) {
+        g_iwi_service_key[i] = registry_path->Buffer[i];
+    }
+    g_iwi_service_key[chars] = L'\0';
+    RtlInitUnicodeString(&g_iwi_service_key_name, g_iwi_service_key);
+    g_iwi_service_key_valid = TRUE;
+}
+
+#if IWI2200_NDIS_REGISTER
+static HANDLE iwi_open_service_key(void)
+{
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key = NULL;
+
+    if (!g_iwi_service_key_valid) {
+        return NULL;
+    }
+    InitializeObjectAttributes(&attributes, &g_iwi_service_key_name,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL,
+                               NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_SET_VALUE, &attributes))) {
+        return NULL;
+    }
+    return key;
+}
+
+static void iwi_write_service_text(const WCHAR *name, const WCHAR *text)
+{
+    UNICODE_STRING value_name;
+    HANDLE key;
+    ULONG chars = 0;
+
+    if (name == NULL || text == NULL) {
+        return;
+    }
+    key = iwi_open_service_key();
+    if (key == NULL) {
+        return;
+    }
+    while (text[chars] != L'\0') {
+        chars++;
+    }
+    RtlInitUnicodeString(&value_name, name);
+    ZwSetValueKey(key, &value_name, 0, REG_SZ, (PVOID)text,
+                  (ULONG)((chars + 1) * sizeof(WCHAR)));
+    ZwClose(key);
+}
+
+static void iwi_write_service_dword(const WCHAR *name, ULONG data)
+{
+    UNICODE_STRING value_name;
+    HANDLE key;
+
+    if (name == NULL) {
+        return;
+    }
+    key = iwi_open_service_key();
+    if (key == NULL) {
+        return;
+    }
+    RtlInitUnicodeString(&value_name, name);
+    ZwSetValueKey(key, &value_name, 0, REG_DWORD, &data, sizeof(data));
+    ZwClose(key);
+}
+
+static void iwi_ascii_to_wide(const char *text, WCHAR *wide, size_t capacity)
+{
+    size_t i = 0;
+
+    if (wide == NULL || capacity == 0) {
+        return;
+    }
+    if (text != NULL) {
+        while (text[i] != '\0' && i + 1 < capacity) {
+            wide[i] = (WCHAR)(unsigned char)text[i];
+            i++;
+        }
+    }
+    wide[i] = L'\0';
+}
+#endif /* IWI2200_NDIS_REGISTER */
+
 /*
  * Leave a breadcrumb in the service key.  DbgPrint is only visible in a
  * kernel debugger, and the current Sysinternals DebugView release needs
@@ -64,7 +166,7 @@ static const char *iwi_halt_action_name(NDIS_HALT_ACTION action)
  * loaded the image and called DriverEntry without installing DebugView.
  *
  * This is best effort: a failure to write the registry must never stop the
- * driver from reaching its Stage 0 safety gate.
+ * driver from reaching its safety gate.
  */
 static void iwi_write_service_values(PUNICODE_STRING registry_path,
                                      BOOLEAN registered, NDIS_STATUS status,
@@ -83,6 +185,7 @@ static void iwi_write_service_values(PUNICODE_STRING registry_path,
         build_stage == NULL) {
         return;
     }
+    iwi_save_service_key(registry_path);
 
     InitializeObjectAttributes(&attributes, registry_path,
                                OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL,
@@ -116,6 +219,164 @@ static void iwi_write_service_values(PUNICODE_STRING registry_path,
     ZwClose(key);
 }
 
+#if IWI2200_NDIS_REGISTER
+static uint32_t iwi_mmio_read32(void *context, uint32_t offset)
+{
+    return *(volatile uint32_t *)((volatile uint8_t *)context + offset);
+}
+
+static void iwi_mmio_write32(void *context, uint32_t offset, uint32_t value)
+{
+    *(volatile uint32_t *)((volatile uint8_t *)context + offset) = value;
+}
+
+static void iwi_stall_us(void *context, uint32_t microseconds)
+{
+    (void)context;
+    KeStallExecutionProcessor(microseconds);
+}
+
+/* Find the translated memory resource that holds BAR0.  Prefer the first
+ * resource large enough for the EEPROM window; if none is large enough return
+ * the first memory resource so the caller can log its length. */
+static const CM_PARTIAL_RESOURCE_DESCRIPTOR *iwi_find_bar0(
+    PCM_RESOURCE_LIST list, PULONG length_out)
+{
+    const CM_PARTIAL_RESOURCE_DESCRIPTOR *first = NULL;
+    ULONG full;
+    ULONG index;
+
+    if (length_out != NULL) {
+        *length_out = 0;
+    }
+    if (list == NULL || length_out == NULL) {
+        return NULL;
+    }
+    for (full = 0; full < list->Count; full++) {
+        const CM_FULL_RESOURCE_DESCRIPTOR *full_desc = &list->List[full];
+        const CM_PARTIAL_RESOURCE_LIST *partial =
+            &full_desc->PartialResourceList;
+        for (index = 0; index < partial->Count; index++) {
+            const CM_PARTIAL_RESOURCE_DESCRIPTOR *descriptor =
+                &partial->PartialDescriptors[index];
+            if (descriptor->Type != CmResourceTypeMemory) {
+                continue;
+            }
+            if (first == NULL) {
+                first = descriptor;
+            }
+            if (descriptor->u.Memory.Length >= IWI_HW_MIN_MMIO_SIZE) {
+                *length_out = descriptor->u.Memory.Length;
+                return descriptor;
+            }
+        }
+    }
+    if (first != NULL) {
+        *length_out = first->u.Memory.Length;
+    }
+    return first;
+}
+
+/*
+ * Stage 1 read-only probe.  Everything here runs in MiniportInitializeEx at
+ * PASSIVE_LEVEL: query the translated BAR, map it with NDIS, reset the chip,
+ * read the EEPROM MAC, then unmap.  No memory is kept across the return.
+ */
+static void iwi_stage1_probe(NDIS_HANDLE adapter_handle)
+{
+    PCM_RESOURCE_LIST translated = NULL;
+    const CM_PARTIAL_RESOURCE_DESCRIPTOR *bar;
+    NDIS_PHYSICAL_ADDRESS physical;
+    ULONG bar_length = 0;
+    NDIS_STATUS status;
+    PVOID bar0 = NULL;
+    iwi_hw hw;
+    uint8_t mac[6];
+    char mac_text[24];
+    WCHAR mac_wide[24];
+    int rc;
+
+    iwi_write_service_text(L"Iwi2200Stage1Result", L"starting");
+    iwi_write_service_text(L"Iwi2200Mac", L"unavailable");
+    iwi_write_service_dword(L"Iwi2200Bar0Length", 0);
+    IWI_LOG_INFO("Stage 1: querying translated resources");
+    NdisMGetDeviceProperty(adapter_handle, NULL, NULL, NULL, NULL,
+                           &translated);
+    if (translated == NULL) {
+        IWI_LOG_ERR("Stage 1: no translated resource list");
+        iwi_write_service_text(L"Iwi2200Stage1Result", L"no-resources");
+        return;
+    }
+
+    bar = iwi_find_bar0(translated, &bar_length);
+    if (bar == NULL) {
+        IWI_LOG_ERR("Stage 1: no memory BAR in translated resources");
+        iwi_write_service_text(L"Iwi2200Stage1Result", L"no-memory-bar");
+        return;
+    }
+    iwi_write_service_dword(L"Iwi2200Bar0Length", bar_length);
+    physical = bar->u.Memory.Start;
+    IWI_LOG_INFO("Stage 1: BAR0 physical=%08x%08x length=0x%x",
+                 (unsigned)(physical.QuadPart >> 32),
+                 (unsigned)(physical.QuadPart & 0xffffffff),
+                 (unsigned)bar_length);
+    if (bar_length < IWI_HW_MIN_MMIO_SIZE) {
+        IWI_LOG_ERR("Stage 1: BAR0 is too small for the EEPROM window");
+        iwi_write_service_text(L"Iwi2200Stage1Result", L"bar-too-small");
+        return;
+    }
+
+    status = NdisMMapIoSpace(&bar0, adapter_handle, physical, bar_length);
+    if (status != NDIS_STATUS_SUCCESS || bar0 == NULL) {
+        IWI_LOG_ERR("Stage 1: NdisMMapIoSpace failed (status=0x%08x)",
+                    (unsigned)status);
+        iwi_write_service_text(L"Iwi2200Stage1Result", L"map-failed");
+        return;
+    }
+    IWI_LOG_INFO("Stage 1: BAR0 mapped at %p", bar0);
+
+    iwi_hw_init(&hw, bar0, iwi_mmio_read32, iwi_mmio_write32, iwi_stall_us,
+                (uint32_t)bar_length);
+    rc = iwi_hw_reset(&hw);
+    if (rc != IWI_HW_OK) {
+        if (rc == IWI_HW_ERR_CLOCK_TIMEOUT) {
+            IWI_LOG_ERR("Stage 1: chip reset timed out waiting for the clock");
+            iwi_write_service_text(L"Iwi2200Stage1Result",
+                                   L"reset-clock-timeout");
+        } else {
+            IWI_LOG_ERR("Stage 1: chip reset failed (rc=%d)", rc);
+            iwi_write_service_text(L"Iwi2200Stage1Result", L"reset-failed");
+        }
+        goto unmap;
+    }
+    IWI_LOG_INFO("Stage 1: chip reset complete");
+
+    rc = iwi_hw_read_mac(&hw, mac);
+    if (rc != IWI_HW_OK) {
+        IWI_LOG_ERR("Stage 1: EEPROM MAC read failed (rc=%d)", rc);
+        iwi_write_service_text(L"Iwi2200Stage1Result", L"mac-read-failed");
+        goto unmap;
+    }
+
+    (void)iwi_format_mac(mac_text, sizeof(mac_text), mac);
+    IWI_LOG_INFO("MAC = %s", mac_text);
+    iwi_ascii_to_wide(mac_text, mac_wide,
+                      sizeof(mac_wide) / sizeof(mac_wide[0]));
+    iwi_write_service_text(L"Iwi2200Mac", mac_wide);
+
+    if (!iwi_hw_mac_is_valid(mac)) {
+        IWI_LOG_WARN("Stage 1: EEPROM MAC is not a valid unicast address");
+        iwi_write_service_text(L"Iwi2200Stage1Result", L"bad-mac");
+    } else {
+        iwi_write_service_text(L"Iwi2200Stage1Result", L"ok");
+    }
+
+unmap:
+    NdisMUnmapIoSpace(adapter_handle, bar0, bar_length);
+    IWI_LOG_INFO("Stage 1: BAR0 unmapped, adapter stays down");
+}
+#endif /* IWI2200_NDIS_REGISTER */
+
 /* ------------------------------------------------------------------------- */
 /* Miniport callbacks                                                        */
 /* ------------------------------------------------------------------------- */
@@ -143,12 +404,17 @@ static NDIS_STATUS NTAPI iwi_miniport_initialize(
     }
 
     /*
-     * Stage 0: the HAL is not implemented yet (no BAR0 mapping, no EEPROM,
-     * no firmware).  Failing here is intentional and safe - returning success
-     * without NdisMSetMiniportAttributes() would make NDIS wait for an
-     * adapter that never becomes ready.
+     * Stage 1 only probes the chip (BAR0 reset + EEPROM MAC) and unmaps BAR0
+     * again.  Failing here is intentional and safe: there is no DMA, firmware
+     * or Native 802.11 state machine yet.
      */
-    IWI_LOG_WARN("  hardware layer not implemented in Stage 0 - adapter stays down");
+#if IWI2200_NDIS_REGISTER
+    iwi_stage1_probe(miniport_adapter_handle);
+#else
+    (void)miniport_adapter_handle;
+    IWI_LOG_WARN("  NDIS registration disabled - no hardware probe");
+#endif
+    IWI_LOG_WARN("  Stage 1 probe finished - adapter stays down");
     return NDIS_STATUS_NOT_SUPPORTED;
 }
 
@@ -188,11 +454,11 @@ static NDIS_STATUS NTAPI iwi_miniport_oid_request(
     /*
      * Every OID must be answered - a request left pending without a matching
      * NdisMOidRequestComplete() hangs WlanSvc (AGENTS.md, "no stuck OIDs").
-     * Stage 0 answers "not supported" synchronously; Stages 3..5 replace this
+     * This build answers "not supported" synchronously; later stages replace this
      * with the DOT11 state machine and always complete the request, including
      * from the halt path.
      */
-    IWI_LOG_WARN("MiniportOidRequest: not implemented (stage 0)");
+    IWI_LOG_WARN("MiniportOidRequest: not implemented yet");
     return NDIS_STATUS_NOT_SUPPORTED;
 }
 
@@ -203,7 +469,7 @@ static VOID NTAPI iwi_miniport_send_net_buffer_lists(
     (void)miniport_adapter_context;
     (void)net_buffer_list;
     (void)send_flags;
-    /* No TX path in Stage 0; NDIS never sends because the adapter is down. */
+    /* No TX path yet; NDIS never sends because the adapter is down. */
 }
 
 static VOID NTAPI iwi_miniport_return_net_buffer_lists(
@@ -239,7 +505,7 @@ static NDIS_STATUS NTAPI iwi_miniport_reset(NDIS_HANDLE miniport_adapter_context
     if (addressing_reset != NULL) {
         *addressing_reset = 0;
     }
-    IWI_LOG_WARN("MiniportResetEx: not implemented (stage 0)");
+    IWI_LOG_WARN("MiniportResetEx: not implemented yet");
     return NDIS_STATUS_NOT_SUPPORTED;
 }
 
@@ -369,7 +635,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver_object,
 
     /* Record the NDIS 6.20 ABI marker before touching NDIS. */
     iwi_write_service_values(registry_path, FALSE, NDIS_STATUS_SUCCESS,
-                             L"stage0-entry");
+                             L"stage1-entry");
 
     iwi_prepare_characteristics(&characteristics);
     IWI_LOG_INFO("  characteristics: type=0x%02x rev=%u size=%u (%u bytes)",
@@ -390,7 +656,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver_object,
                                  L"ndis-register-failed");
         return (NTSTATUS)status;
     }
-    iwi_write_service_values(registry_path, TRUE, status, L"stage0-skeleton");
+    iwi_write_service_values(registry_path, TRUE, status, L"stage1-eeprom");
     IWI_LOG_INFO("NdisMRegisterMiniportDriver: success (handle=%p)",
                  g_iwi_driver_handle);
 #else

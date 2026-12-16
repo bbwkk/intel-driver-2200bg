@@ -6,7 +6,7 @@
   [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
   [![Platform](https://img.shields.io/badge/platform-Windows%207%E2%80%9311%20x86%2Fx64-0078d4?style=flat-square)](#поддерживаемое-железо)
   [![NDIS](https://img.shields.io/badge/NDIS-6.20%20Native%20802.11-2b6cb0?style=flat-square)](#почему-собственный-заголовок-ndis)
-  [![Stage](https://img.shields.io/badge/stage-0%20of%206-718096?style=flat-square)](#статус)
+  [![Stage](https://img.shields.io/badge/stage-1%20of%206-718096?style=flat-square)](#статус)
   [![Release](https://img.shields.io/github/v/release/bbwkk/intel-driver-2200bg?include_prereleases&style=flat-square)](https://github.com/bbwkk/intel-driver-2200bg/releases)
 
   [English](README.md) · **Русский**
@@ -28,15 +28,16 @@ FullMAC-адаптера поколения Centrino. Верхний слой �
 > **Нужен работающий Wi-Fi прямо сейчас?** Используйте официальный
 > Microsoft/Intel-драйвер 9.1.2.10 (`NETw2v32`) из Microsoft Update Catalog —
 > инструкция и хеши в [docs/OFFICIAL_DRIVER_WIN7.md](docs/OFFICIAL_DRIVER_WIN7.md).
-> Этот репозиторий всё ещё на этапе 0, Wi-Fi не поднимает, а его установщик
+> Этот репозиторий всё ещё на этапе 1, Wi-Fi не поднимает, а его установщик
 > принудительно заменяет драйвер на адаптере, включая рабочий Intel.
 
 > [!IMPORTANT]
-> Это **этап 0**: каркас NDIS 6.20, INF, сборка, тесты и карта регистров.
-> Драйвер регистрируется в NDIS и пишет в `DbgView`, но **намеренно не трогает
-> железо**: `MiniportInitializeEx` возвращает `NDIS_STATUS_NOT_SUPPORTED`, и
-> Диспетчер устройств покажет «Код 10». MMIO, DMA и прошивки в этом бинарнике
-> нет, поэтому уронить систему он не может. Дальнейшие этапы — в
+> Это **этап 1**: каркас NDIS 6.20 этапа 0 плюс аппаратная проверка только на
+> чтение. `MiniportInitializeEx` маппит BAR0, сбрасывает 2200BG, читает MAC из
+> последовательной EEPROM, пишет его в лог `[IWI2200] [info] MAC = ...` и в
+> ключ службы, после чего освобождает BAR0. Драйвер по-прежнему возвращает
+> `NDIS_STATUS_NOT_SUPPORTED` (в Диспетчере устройств «Код 10»); DMA, прошивки
+> и автомата 802.11 ещё нет, поэтому Wi-Fi не работает. Дальнейшие этапы — в
 > [docs/HANDOFF.md](docs/HANDOFF.md).
 
 ## Поддерживаемое железо
@@ -70,8 +71,15 @@ FullMAC-адаптера поколения Centrino. Верхний слой �
 - **Проверка загрузки без DebugView** — `DriverEntry` пишет
   `Iwi2200DriverEntryRan`, `Iwi2200BuildStage` и статус регистрации в NDIS в
   ключ службы; `iwi2200-diag.exe` показывает их в блоке
-  `[3a] Driver entry marker`. Это важно, потому что DebugView 5.x не
-  запускается на Windows 7 (используйте DebugView 4.81 или метку реестра).
+  `[3a] Driver entry marker`. Этап 1 добавляет `Iwi2200Stage1Result`,
+  `Iwi2200Bar0Length` и `Iwi2200Mac` в блоке
+  `[3b] Stage 1 hardware probe`. Это важно, потому что DebugView 5.x не
+  запускается на Windows 7 (используйте DebugView 4.81 или метки реестра).
+- **Сброс BAR0 и чтение MAC из EEPROM только на чтение** — `src/hal/iwi_hw.c`
+  повторяет `iwi_reset()`/`iwi_read_prom_word()` из `iwi(4)`: остановка bus
+  master, инициализация часов, soft-reset, очистка окна памяти NIC и
+  побитовое чтение трёх слов MAC из EEPROM. Мок-регистры и EEPROM проверяют
+  последовательность под ASan/UBSan (`tests/test_iwi_hw.c`).
 - **Установка неподписанного пакета, которая действительно привязывает
   драйвер** — `iwi2200-bind.exe` вызывает
   `UpdateDriverForPlugAndPlayDevicesW(..., INSTALLFLAG_FORCE)` (тот же API,
@@ -91,13 +99,17 @@ FullMAC-адаптера поколения Centrino. Верхний слой �
 - **INF-линтер и диагностика** — проверка структуры пакета, HwID, службы и
   NDIS-ключей; `iwi2200-diag.exe` показывает адаптер, службу, код проблемы и
   версию драйвера на целевой машине.
+- **Отчёт одним кликом, как у GMA 900** — `iwi2200-report.exe` запускает
+  диагностику, собирает системные логи, BugCheck, службу, setupapi и метки
+  этапа драйвера и упаковывает всё в один `iwi2200-report-*.zip` (без внешнего
+  ZIP-архиватора; установщик добавляет ярлык в меню «Пуск»).
 
 ## Статус
 
 | Этап | Содержание | Состояние |
 | --- | --- | --- |
 | 0 | Тулчейн, каркас NDIS 6.20, INF, карта регистров, сборка/тесты | Готов; подтверждён на Acer Aspire 1640 (Windows 7 SP1 x86), 16.12.2026 |
-| 1 | PCI BAR0, сброс чипа, чтение MAC из EEPROM | Не начат |
+| 1 | PCI BAR0, сброс чипа, чтение MAC из EEPROM | Реализован; проверка на железе ожидается |
 | 2 | Прошивка `ipw2200-bss.fw`, ISR/DPC, RF-kill | Не начат |
 | 3 | Кольца DMA, сканирование, `OID_DOT11_ENUM_BSS_LIST` | Не начат |
 | 4 | Ассоциация, TX/RX, DHCP | Не начат |
@@ -126,9 +138,9 @@ sudo apt-get install build-essential gcc-mingw-w64-i686 \
 ./build/build_and_test.sh
 ```
 
-Готовая сборка этапа 0 лежит в
-[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.2)
-(`iwi2200-setup-0.1.2.exe` и `iwi2200-0.1.2-stage0.zip`).
+Готовая сборка этапа 1 лежит в
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.2.0)
+(`iwi2200-setup-0.2.0.exe` и `iwi2200-0.2.0-stage1.zip`).
 
 Скрипт прогоняет тесты, кросс-компилирует драйвер под x86 и x64, проверяет PE
 (подсистема, машина, импорты), собирает вариант с отключённой регистрацией,
@@ -139,17 +151,18 @@ dist/
 ├── iwi2200.sys             NDIS 6.20 miniport, Windows 7 x86
 ├── iwi2200-x64.sys         x64 сборка (проверка переносимости)
 ├── iwi2200.inf             установка, PCI\VEN_8086&DEV_4220
-├── iwi2200-setup-0.1.2.exe графический установщик (NSIS)
+├── iwi2200-setup-0.2.0.exe графический установщик (NSIS)
 ├── iwi2200-diag.exe        диагностика на целевой машине
 ├── iwi2200-bind.exe        принудительная привязка INF к адаптеру 2200BG
 ├── iwi2200-uninstall.exe   нативный деинсталлятор для setup.exe
+├── iwi2200-report.exe      отчёт одним кликом: diag + логи в одном zip
 ├── iwi2200-rootdev.exe     тестовое root-устройство (только для VM)
 ├── install.bat             установка скриптом
 ├── uninstall.bat           удаление
 ├── collect-logs.bat        сбор логов, BugCheck и DebugView
 ├── diagnostics.bat         диагностика с видимым окном консоли
-├── iwi2200-ndis620-0.1.2.0.tar.gz
-├── iwi2200-0.1.2-stage0.zip
+├── iwi2200-ndis620-0.2.0.0.tar.gz
+├── iwi2200-0.2.0-stage1.zip
 └── README-INSTALL.txt
 ```
 
@@ -157,9 +170,9 @@ dist/
 
 | Шаг | Что проверяется |
 | --- | --- |
-| Юнит-тесты | `src/common/` под ASan/UBSan, 91 проверка |
+| Юнит-тесты | `src/common/` + `src/hal/iwi_hw.c` под ASan/UBSan, 124 проверки |
 | ABI-тест | размеры/смещения NDIS-структур, `NET_LUID`, коды статусов |
-| Кросс-сборка x86 | PE32 native, `-Wall -Wextra -Werror`, импорты `ndis.sys`/`ntoskrnl.exe` |
+| Кросс-сборка x86 | PE32 native, `-Wall -Wextra -Werror`, импорты `ndis.sys`/`ntoskrnl.exe`/`hal.dll` |
 | Кросс-сборка x64 | PE32+ native, те же проверки |
 | Вариант без регистрации | сборка с `IWI2200_NDIS_REGISTER=0` (аварийный путь) |
 | Регистры | 172 константы против `docs/reference/iwi/if_iwireg.h` |
@@ -170,7 +183,7 @@ dist/
 
 ## Установка на целевую машину
 
-1. Скопировать `iwi2200-setup-0.1.2.exe` на машину с 2200BG (эталон — Acer
+1. Скопировать `iwi2200-setup-0.2.0.exe` на машину с 2200BG (эталон — Acer
    1640) и запустить. Установщик предлагает английский/русский интерфейс,
    включает `TESTSIGNING`, добавляет `iwi2200.inf` в хранилище и
    принудительно привязывает его через `iwi2200-bind.exe`, создаёт ярлыки в
@@ -180,14 +193,15 @@ dist/
 2. Ответить **«Установить этот драйвер, несмотря на предупреждение»**, когда
    Windows спросит о неподписанном драйвере, и перезагрузиться.
 3. Запустить `iwi2200-diag.exe` или ярлык **«Диагностика»** в меню «Пуск»:
-   в блоке `[3a] Driver entry marker` должно быть `DriverEntry ran: yes`.
+   в блоке `[3a] Driver entry marker` должно быть `DriverEntry ran: yes`, а в
+   блоке `[3b] Stage 1 hardware probe` — `Stage 1 result: ok` и MAC из EEPROM.
    DebugView необязателен (версия 4.81 работает на Windows 7, текущая 5.x —
    нет).
 
 Тихая установка и удаление:
 
 ```cmd
-iwi2200-setup-0.1.2.exe /S
+iwi2200-setup-0.2.0.exe /S
 "C:\Program Files\iwi2200\uninstall.exe" /S
 ```
 
@@ -204,14 +218,21 @@ iwi2200-bind.exe
 > понадобиться пункт F8 «Disable Driver Signature Enforcement». Удаление —
 > ярлык **«Удалить драйвер iwi2200»** в меню «Пуск», `uninstall.exe` или
 > `uninstall.bat`; ни один из них не удаляет официальный пакет Intel
-> NETw2v32. Этап 0 не поднимает Wi-Fi.
+> NETw2v32. Этап 1 не поднимает Wi-Fi.
 
 ## Диагностика
 
 - `iwi2200-diag.exe` — адаптер `VEN_8086&DEV_4220`, привязанный драйвер и его
   версия, код проблемы устройства, состояние службы `iwi2200`, файл
   `iwi2200.sys`; блок `[3a] Driver entry marker` доказывает, что ядро
-  загрузило образ и вызвало `DriverEntry`.
+  загрузило образ и вызвало `DriverEntry`, а `[3b] Stage 1 hardware probe`
+  показывает результат сброса/EEPROM, длину BAR0 и MAC.
+- `iwi2200-report.exe` — **одним кликом**: запускает `iwi2200-diag.exe`,
+  собирает те же системные данные, BugCheck, службу, драйверы и setupapi, что
+  и `collect-logs.bat`, и упаковывает всё в
+  `iwi2200-report-YYYYMMDD-HHMMSS.zip` (рядом с инструментом или на Рабочем
+  столе, если папка инструмента только для чтения). Присылать нужно этот один
+  zip; установщик добавляет для него ярлык в меню «Пуск».
 - `collect-logs.bat` — складывает в папку с меткой времени `systeminfo`,
   `bcdedit`, события BugCheck (Event ID 1001), `pnputil`, `driverquery`,
   конфигурацию службы и вывод diag-утилиты, а также `sc start iwi2200` и
@@ -237,6 +258,7 @@ iwi2200-bind.exe
                     ┌─────────▼──────────────────────────┐
                     │  src/hal/ (регистры 2200BG)        │
                     │  iwi_regs.h ← if_iwireg.h (iwi(4)) │
+                    │  iwi_hw.c  сброс + EEPROM          │
                     └─────────▲──────────────────────────┘
                               │ те же константы
                     ┌─────────┴──────────────────────────┐
@@ -248,8 +270,9 @@ iwi2200-bind.exe
 - **`src/ndis`** — регистрация минипорта и коллбеки. IRQL-дисциплина из
   AGENTS.md: загрузка прошивки и файлы — `PASSIVE_LEVEL`, ISR только сбрасывает
   маску, кольца обрабатываются в DPC.
-- **`src/hal`** — только данные и чистые функции: регистры, команды, дескрипторы.
-  Логика доступа к железу появится на этапе 1 вместе с `NdisMMapIoSpace`.
+- **`src/hal`** — независимая от ОС аппаратная логика: карта регистров, сброс
+  чипа и побитовое чтение EEPROM (`iwi_hw.c`). NDIS-слой передаёт callback'и
+  MMIO и задержки, поэтому тот же код тестируется на мок-регистрах.
 - **`src/common`** — то, что обязано работать и в ядре, и в тестах: форматтер,
   логирование с кольцом, форматирование MAC/hex/статусов.
 - **`src/fw`** — загрузчик прошивки, этап 2 (пока только план в
@@ -269,12 +292,13 @@ DDK`), а MinGW-DDK заканчивается на NDIS 5.1 — там нет �
 ```text
 src/common/    форматтер, кольцо логов, имена статусов (C11, без ОС)
 src/ndis/      DriverEntry, коллбеки, ndis_compat.h, импорт-библиотеки
-src/hal/       карта регистров 2200BG (iwi(4)), header-only
+src/hal/       карта регистров 2200BG, сброс + EEPROM (iwi_hw.c)
 src/fw/        загрузчик прошивки (этап 2)
 inf/           iwi2200.inf + inf_lint.py
 tests/         нативные тесты (ASan/UBSan) и framework
 tools/         iwi2200_diag.c, iwi2200_bind.c, iwi2200_uninstall.c,
-               iwi2200_rootdev.c, pe_check.py, verify_regs.py, ndis_abi_check.py
+               iwi2200_report.c, zipmini.h, iwi2200_rootdev.c, pe_check.py,
+               verify_regs.py, ndis_abi_check.py
 installer/     iwi2200.nsi (графический установщик NSIS)
 build/         build_and_test.sh, bootstrap_toolchain.sh, bootstrap_nsis.sh
 scripts/       bat_lint.py
@@ -288,11 +312,11 @@ docs/          HANDOFF.md, TEST_CHECKLIST.md, OFFICIAL_DRIVER_WIN7.md,
 ```text
 $ ./build/build_and_test.sh
 ==> unit tests (ASan + UBSan)
-    91 assertions, 0 failures
+    124 assertions, 0 failures
 ==> cross compile driver (x86, Windows 7)
-    build/sys_x86/iwi2200.sys: x86, subsystem native, 2 import(s): ndis.sys, ntoskrnl.exe
+    build/sys_x86/iwi2200.sys: x86, subsystem native, 3 import(s): hal.dll, ndis.sys, ntoskrnl.exe
 ==> cross compile driver (x64, portability check)
-    build/sys_x64/iwi2200.sys: x64, subsystem native, 2 import(s): ndis.sys, ntoskrnl.exe
+    build/sys_x64/iwi2200.sys: x64, subsystem native, 3 import(s): hal.dll, ndis.sys, ntoskrnl.exe
 ==> register map cross-check against iwi(4)
     172 constants verified, 0 mismatch(es)
 ==> INF lint
@@ -300,7 +324,7 @@ iwi2200.inf: OK (0 warning(s))
 ==> batch helper lint
 batch lint: 4 file(s) OK
 ==> build Windows installer (NSIS)
-    installer: dist/iwi2200-setup-0.1.2.exe
+    installer: dist/iwi2200-setup-0.2.0.exe
 BUILD AND TEST OK
 ```
 
@@ -319,10 +343,15 @@ BUILD AND TEST OK
 
 ## Ограничения
 
-- Железо не используется: нет BAR0, EEPROM, прошивки, прерываний и колец.
+- Этап 1 только читает железо: сброс BAR0 и MAC из EEPROM. Прошивки,
+  прерываний, DMA-колец и автомата 802.11 ещё нет.
+- Аппаратный путь этапа 1 на реальном 2200BG на момент написания ещё не
+  проверялся — это следующий тест на ноутбуке. В VM карты 2200BG нет, а
+  root-enumerated устройство не доходит до `MiniportInitializeEx`.
 - OID-запросы отвечают `NDIS_STATUS_NOT_SUPPORTED`; `WlanSvc` не увидит адаптер.
-- ABI NDIS подтверждён сверкой с заголовками, но не загрузкой на Windows —
-  первый тест на ноутбуке это проверяет (`docs/TEST_CHECKLIST.md`, §2).
+- ABI NDIS подтверждён загрузкой на Windows 7 в тесте этапа 0. Новые импорты
+  этапа 1 (`NdisMMapIoSpace`/`NdisMGetDeviceProperty`) ещё ждут первой
+  проверки загрузкой; см. `docs/TEST_CHECKLIST.md`.
 - `iwi2200.inf` рассчитан на `testsigning`; подпись в Linux не выполнялась, и
   пока пакет не подписан, строка `CatalogFile` в INF намеренно отсутствует.
 - Установка этого пакета заменяет уже установленный рабочий драйвер (например,

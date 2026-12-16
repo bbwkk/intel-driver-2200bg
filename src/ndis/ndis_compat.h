@@ -334,6 +334,32 @@ VOID NTAPI NdisMDeregisterMiniportDriver(NDIS_HANDLE NdisMiniportDriverHandle);
  * resource mapping starts in Stage 1 (AGENTS.md milestone 1). */
 VOID NTAPI NdisMSleep(ULONG MicrosecondsToSleep);
 
+#ifndef IWI_ABI_HOST_TEST
+/*
+ * Stage 1 resource access (WDK: km/ndis.h).  KPROCESSOR_MODE/IRQL rules:
+ * NdisMGetDeviceProperty and NdisMMapIoSpace are called from
+ * MiniportInitializeEx at PASSIVE_LEVEL.  NDIS_PHYSICAL_ADDRESS is the same
+ * LARGE_INTEGER layout Windows uses for a translated PCI BAR address.
+ */
+typedef LARGE_INTEGER NDIS_PHYSICAL_ADDRESS;
+
+VOID NTAPI NdisMGetDeviceProperty(
+    NDIS_HANDLE MiniportAdapterHandle,
+    struct _DEVICE_OBJECT **PhysicalDeviceObject,
+    struct _DEVICE_OBJECT **FunctionalDeviceObject,
+    struct _DEVICE_OBJECT **NextDeviceObject,
+    struct _CM_RESOURCE_LIST **AllocatedResources,
+    struct _CM_RESOURCE_LIST **AllocatedResourcesTranslated);
+
+NDIS_STATUS NTAPI NdisMMapIoSpace(PVOID *VirtualAddress,
+                                  NDIS_HANDLE MiniportAdapterHandle,
+                                  NDIS_PHYSICAL_ADDRESS PhysicalAddress,
+                                  ULONG Length);
+
+VOID NTAPI NdisMUnmapIoSpace(NDIS_HANDLE MiniportAdapterHandle,
+                             PVOID VirtualAddress, ULONG Length);
+#endif /* !IWI_ABI_HOST_TEST */
+
 /* ------------------------------------------------------------------------- */
 /* ABI self-check                                                             */
 /*                                                                            */

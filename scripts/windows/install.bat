@@ -21,7 +21,7 @@ if not exist iwi2200.inf (
   exit /b 1
 )
 
-echo This Stage 0 package is UNSIGNED and does NOT bring Wi-Fi up yet.
+echo This Stage 1 package is UNSIGNED and does NOT bring Wi-Fi up yet.
 echo It only proves that the driver loads and writes its debug marker.
 echo If you want working Wi-Fi now, use the Microsoft/Intel NETw2v32
 echo driver from the Microsoft Update Catalog instead.
@@ -83,7 +83,7 @@ echo      Have Disk - iwi2200.inf - Intel PRO/Wireless 2200BG -
 echo      confirm "Install this driver software anyway".
 echo   3. Run iwi2200-diag.exe and collect-logs.bat.
 echo.
-echo Stage 0 deliberately leaves the adapter down: code 10 is expected.
+echo Stage 1 deliberately leaves the adapter down: code 10 is expected.
 echo To return to working Wi-Fi later, reinstall the official Intel driver.
 echo.
 pause

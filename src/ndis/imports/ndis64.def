@@ -6,3 +6,5 @@ NdisMDeregisterMiniportDriver
 NdisMSetMiniportAttributes
 NdisMGetDeviceProperty
 NdisMSleep
+NdisMMapIoSpace
+NdisMUnmapIoSpace

@@ -27,7 +27,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 DIST="$ROOT/dist"
 TOOLCHAIN="$ROOT/.toolchain"
-VERSION="0.1.2.0"
+VERSION="0.2.0.0"
 PRODUCT_VERSION="${VERSION%.0}"
 
 # Project-local helpers (makensis, ...) win over the system ones.
@@ -132,8 +132,9 @@ if [ "${SKIP_TESTS:-0}" != "1" ]; then
     TEST_BIN="$BUILD/unit_tests"
     # shellcheck disable=SC2086
     "$NATIVE_CC" $CFLAGS_NATIVE_BASE $CFLAGS_NATIVE_SAN \
-        -I"$ROOT/src/common" -I"$ROOT/src/ndis" -I"$ROOT/tests" \
-        "$ROOT"/src/common/*.c "$ROOT"/tests/*.c \
+        -I"$ROOT/src/common" -I"$ROOT/src/ndis" -I"$ROOT/src/hal" \
+        -I"$ROOT/tests" \
+        "$ROOT"/src/common/*.c "$ROOT"/src/hal/iwi_hw.c "$ROOT"/tests/*.c \
         -o "$TEST_BIN"
 
     TEST_LOG="$BUILD/unit_tests.log"
@@ -173,8 +174,11 @@ build_driver() { # build_driver <arch> <cc> <dlltool> <entry> <outdir> <register
         -l "$implibdir/libntoskrnl.a"
     "$dlltool" -k -d "$ROOT/src/ndis/imports/ndis$defsuffix.def" \
         -l "$implibdir/libndis.a"
+    "$dlltool" -k -d "$ROOT/src/ndis/imports/hal$defsuffix.def" \
+        -l "$implibdir/libhal.a"
 
-    for src in "$ROOT"/src/ndis/*.c "$ROOT"/src/common/*.c; do
+    for src in "$ROOT"/src/ndis/*.c "$ROOT"/src/common/*.c \
+               "$ROOT"/src/hal/*.c; do
         # shellcheck disable=SC2086
         "$cc" $CFLAGS_KERNEL -DIWI2200_NDIS_REGISTER="$reg" \
             -I"$ROOT/src/ndis" -I"$ROOT/src/common" -I"$ROOT/src/hal" \
@@ -186,11 +190,12 @@ build_driver() { # build_driver <arch> <cc> <dlltool> <entry> <outdir> <register
         -Wl,--entry,"$entry" -Wl,--disable-stdcall-fixup \
         -Wl,--no-insert-timestamp \
         -o "$outdir/iwi2200.sys" "$objdir"/*.o \
-        -L"$implibdir" -lndis -lntoskrnl
+        -L"$implibdir" -lndis -lntoskrnl -lhal
 
     local expect=(--expect-machine "$arch" --expect-import ntoskrnl.exe)
     if [ "$reg" = "1" ]; then
         expect+=(--expect-import ndis.sys)
+        expect+=(--expect-import hal.dll)
     fi
     python3 "$ROOT/tools/pe_check.py" "$outdir/iwi2200.sys" "${expect[@]}"
 }
@@ -275,6 +280,19 @@ python3 "$ROOT/tools/pe_check.py" "$BUILD/tools/iwi2200-uninstall.exe" \
 info "build/tools/iwi2200-uninstall.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-uninstall.exe") bytes)"
 
 # ---------------------------------------------------------------------------
+# 3e. one-click report collector (diag + system logs + setupapi, packed in zip)
+# ---------------------------------------------------------------------------
+step "user mode report collector (iwi2200-report.exe)"
+[ -f "$ROOT/tools/iwi2200_report.c" ] || die "tools/iwi2200_report.c is missing"
+"$MINGW32_CC" -std=c11 -Wall -Wextra -Werror -O2 -D_WIN32_WINNT=0x0601 \
+    -c "$ROOT/tools/iwi2200_report.c" -o "$BUILD/tools/iwi2200_report.o"
+"$MINGW32_CC" -o "$BUILD/tools/iwi2200-report.exe" \
+    "$BUILD/tools/iwi2200_report.o" -lshell32
+python3 "$ROOT/tools/pe_check.py" "$BUILD/tools/iwi2200-report.exe" \
+    --expect-machine x86 --expect-subsystem windows-console --user-mode
+info "build/tools/iwi2200-report.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-report.exe") bytes)"
+
+# ---------------------------------------------------------------------------
 # 4. register map cross-check
 # ---------------------------------------------------------------------------
 step "register map cross-check against iwi(4)"
@@ -313,10 +331,11 @@ fi
 cp "$BUILD/tools/iwi2200-bind.exe" "$DIST/iwi2200-bind.exe"
 cp "$BUILD/tools/iwi2200-rootdev.exe" "$DIST/iwi2200-rootdev.exe"
 cp "$BUILD/tools/iwi2200-uninstall.exe" "$DIST/iwi2200-uninstall.exe"
+cp "$BUILD/tools/iwi2200-report.exe" "$DIST/iwi2200-report.exe"
 chmod 644 "$DIST/iwi2200.inf" "$DIST/"*.bat
 chmod 755 "$DIST/iwi2200.sys" "$DIST/iwi2200-x64.sys" \
     "$DIST/iwi2200-bind.exe" "$DIST/iwi2200-rootdev.exe" \
-    "$DIST/iwi2200-uninstall.exe"
+    "$DIST/iwi2200-uninstall.exe" "$DIST/iwi2200-report.exe"
 
 cat >"$DIST/README-INSTALL.txt" <<EOF
 iwi2200 NDIS 6.20 Native 802.11 miniport, version $VERSION
@@ -332,20 +351,24 @@ Contents
   iwi2200-diag64.exe same tool for x64 Windows
   iwi2200-bind.exe   force-binds iwi2200.inf to PCI\VEN_8086&DEV_4220
   iwi2200-uninstall.exe  native uninstaller used by setup.exe
+  iwi2200-report.exe one-click report: diag + system logs packed into a zip
   iwi2200-rootdev.exe creates/removes a root-enumerated test device in a VM
   install.bat        script installer: testsigning + pnputil + bind
   uninstall.bat      removes the driver package and the iwi2200 service
   collect-logs.bat   gathers driver state, BugCheck events and DebugView log
   diagnostics.bat    runs iwi2200-diag.exe and keeps the window open
 
-Stage 0 (this build)
-  The driver registers with NDIS and logs to DebugView, but its hardware
-  layer is not implemented yet, so MiniportInitializeEx reports
-  NDIS_STATUS_NOT_SUPPORTED and the adapter stays down.  Device Manager will
-  show "This device cannot start (Code 10)" - expected for milestone 0.
-  No MMIO, DMA or firmware code is present, so it cannot blue-screen the
-  machine.  DriverEntry also writes Iwi2200DriverEntryRan and
-  Iwi2200BuildStage into the service key; iwi2200-diag.exe shows them.
+Stage 1 (this build)
+  The driver registers with NDIS, maps BAR0, resets the 2200BG, reads the
+  station MAC address from the serial EEPROM, logs it as
+  "[IWI2200] [info] MAC = ..." and unmaps BAR0 again.  MiniportInitializeEx
+  still returns NDIS_STATUS_NOT_SUPPORTED and the adapter stays down, so
+  Device Manager shows "This device cannot start (Code 10)" - expected for
+  milestone 1.  There is no DMA, firmware or 802.11 state machine yet, and
+  Wi-Fi does not work.  No MMIO is retained after the probe.
+  DriverEntry and Stage 1 also write Iwi2200DriverEntryRan, Iwi2200BuildStage,
+  Iwi2200Stage1Result, Iwi2200Bar0Length and Iwi2200Mac into the service key;
+  iwi2200-diag.exe shows them.
   The driver is UNSIGNED: setup.exe and install.bat enable test signing,
   stage the INF and call iwi2200-bind.exe.  Binding forces this package onto
   the adapter and replaces any driver already bound to it, including the
@@ -357,7 +380,7 @@ Stage 0 (this build)
 
 Install with the graphical installer (recommended)
   1. Copy iwi2200-setup-$PRODUCT_VERSION.exe to the target machine and run it.
-  2. Read the Stage 0 warning.  Leave "Enable test signing" and
+  2. Read the Stage 1 warning.  Leave "Enable test signing" and
      "Run the diagnostic tool" checked and click Next.
      The wizard copies the files to "C:\Program Files\iwi2200", enables test
      signing, stages the driver (pnputil -a), force-binds it to the 2200BG
@@ -374,10 +397,12 @@ Install on Windows 7 x86 with the scripts
   1. Copy this directory to the laptop (for example C:\iwi2200).
   2. Right click install.bat - "Run as administrator".  It enables test
      signing, stages iwi2200.inf and force-binds it to the adapter.
-  3. Reboot.  Run iwi2200-diag.exe; [3a] must say DriverEntry ran: yes.
+  3. Reboot.  Run iwi2200-diag.exe; [3a] must say DriverEntry ran: yes and
+     [3b] should show Stage 1 result "ok" plus the MAC from the EEPROM.
      DebugView 5.x does not run on Windows 7; DebugView 4.81 or the
-     registry marker may be used instead.
-  4. Run collect-logs.bat and send the whole log folder to the developer.
+     registry markers may be used instead.
+  4. Run iwi2200-report.exe (one-click zip) or collect-logs.bat and send the
+     resulting archive/folder to the developer.
 
 Rollback
   Start Menu -> iwi2200 -> Uninstall, or uninstall.bat
@@ -402,7 +427,8 @@ fi
     echo "# sha256 of the package files"
     (cd "$DIST" && sha256sum iwi2200.sys iwi2200-x64.sys iwi2200.inf \
         iwi2200-diag.exe iwi2200-diag64.exe iwi2200-bind.exe \
-        iwi2200-rootdev.exe iwi2200-uninstall.exe *.bat README-INSTALL.txt)
+        iwi2200-rootdev.exe iwi2200-uninstall.exe iwi2200-report.exe *.bat \
+        README-INSTALL.txt)
     if [ -f "$DIST/iwi2200-setup-$PRODUCT_VERSION.exe" ]; then
         (cd "$DIST" && sha256sum "iwi2200-setup-$PRODUCT_VERSION.exe")
     fi
@@ -411,7 +437,8 @@ fi
 ARCHIVE="$DIST/iwi2200-ndis620-$VERSION.tar.gz"
 PACKAGE_FILES=(iwi2200.sys iwi2200-x64.sys iwi2200.inf install.bat
     uninstall.bat collect-logs.bat iwi2200-bind.exe iwi2200-rootdev.exe
-    iwi2200-uninstall.exe diagnostics.bat README-INSTALL.txt sha256sums.txt)
+    iwi2200-uninstall.exe iwi2200-report.exe diagnostics.bat
+    README-INSTALL.txt sha256sums.txt)
 if [ -f "$DIST/iwi2200-diag.exe" ]; then
     PACKAGE_FILES+=(iwi2200-diag.exe iwi2200-diag64.exe)
 fi
@@ -423,7 +450,7 @@ info "archive: dist/$(basename "$ARCHIVE")"
 
 # Windows users expect a zip; build it with stdlib only.
 ZIP_VERSION="${VERSION%.0}"
-ZIP_ARCHIVE="$DIST/iwi2200-$ZIP_VERSION-stage0.zip"
+ZIP_ARCHIVE="$DIST/iwi2200-$ZIP_VERSION-stage1.zip"
 python3 - "$DIST" "$ZIP_ARCHIVE" "${PACKAGE_FILES[@]}" <<'PYEOF'
 import os
 import sys

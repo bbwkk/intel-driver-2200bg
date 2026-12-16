@@ -1,64 +1,54 @@
-# Чек-лист оператора — этап 0 (Acer Aspire 1640, Windows 7 x86)
+# Чек-лист оператора — этап 1 (Acer Aspire 1640, Windows 7 x86)
 
-Цель этапа 0: убедиться, что пакет **устанавливается**, образ `.sys`
-**загружается**, `DriverEntry` **выполняется** и оставляет метку, а BSOD нет.
-Железо на этом этапе намеренно не используется, поэтому «Код 10» в
-Диспетчере устройств — ожидаемый результат, а не ошибка.
+Цель этапа 1: убедиться, что драйвер **загружается**, маппит BAR0, сбрасывает
+чип, читает реальный MAC из EEPROM и пишет его в лог и ключ службы, после чего
+освобождает BAR0. Адаптер при этом всё ещё остаётся выключенным: «Код 10» в
+Диспетчере устройств — ожидаемый результат. **Wi-Fi на этапе 1 не работает.**
 
 > [!IMPORTANT]
-> **Нужен работающий Wi-Fi прямо сейчас?** Собственный драйвер этапа 0 его не
-> даёт. Поставьте официальный Microsoft/Intel-драйвер 9.1.2.10 (`NETw2v32`) по
-> инструкции [OFFICIAL_DRIVER_WIN7.md](OFFICIAL_DRIVER_WIN7.md). Тест ниже
-> нужен только для разработки `iwi2200` и **заменит** драйвер адаптера.
+> **Нужен работающий Wi-Fi прямо сейчас?** Поставьте официальный
+> Microsoft/Intel-драйвер 9.1.2.10 (`NETw2v32`) по инструкции
+> [OFFICIAL_DRIVER_WIN7.md](OFFICIAL_DRIVER_WIN7.md). Драйвер `iwi2200`
+> заменяет его на адаптере; после теста официальный пакет нужно поставить
+> заново.
 
 ## 0. Что понадобится
 
-* Acer Aspire 1640 с Windows 7 x86.
-* Установщик `iwi2200-setup-0.1.2.exe` из раздела Releases (или папка `dist/`
-  из свежей сборки). Внутри него уже есть `iwi2200.sys`, `iwi2200.inf`,
+* Acer Aspire 1640 с Windows 7 x86 и картой 2200BG.
+* Установщик `iwi2200-setup-0.2.0.exe` из раздела Releases (или папка `dist/`
+  из свежей сборки). Внутри уже есть `iwi2200.sys`, `iwi2200.inf`,
   `iwi2200-diag.exe`, `iwi2200-bind.exe`, `iwi2200-uninstall.exe`,
-  `iwi2200-rootdev.exe`, `collect-logs.bat`, `diagnostics.bat`,
-  `README-INSTALL.txt`.
-* Драйвер `NETw2v32` из Microsoft Update Catalog — на случай возврата Wi-Fi.
+  `iwi2200-report.exe`, `iwi2200-rootdev.exe`, `collect-logs.bat`,
+  `diagnostics.bat`, `README-INSTALL.txt`.
+* Официальный драйвер `NETw2v32` из Microsoft Update Catalog — на случай
+  возврата Wi-Fi.
 * **DebugView 4.81** (не 5.x: новые сборки требуют Windows 8+ API-set DLL и на
-  Windows 7 не запускаются). Он необязателен: основная проверка теперь идёт
-  через метку в реестре и `iwi2200-diag.exe`.
+  Windows 7 не запускаются). Он необязателен: результат этапа 1 теперь виден
+  в `iwi2200-diag.exe` и в отчёте.
 
 ## 1. Установка
 
-1. Скопировать `iwi2200-setup-0.1.2.exe` на ноутбук, например в `C:\iwi2200`,
-   и запустить двойным щелчком.
-2. Выбрать язык, прочитать предупреждение этапа 0, оставить включёнными
+1. Скопировать `iwi2200-setup-0.2.0.exe` на ноутбук, например в `C:\iwi2200`,
+   и запустить.
+2. Выбрать язык, прочитать предупреждение, оставить включёнными
    «Enable test signing» и «Run the diagnostic tool», нажать Next.
-   Установщик:
-   * копирует файлы в `C:\Program Files\iwi2200`;
-   * включает `TESTSIGNING` в `bcdedit`;
-   * добавляет сертификат `iwi2200-test.crt`, если он есть в пакете;
-   * выполняет `pnputil -a iwi2200.inf` (staging);
-   * запускает `iwi2200-bind.exe`, который принудительно привязывает пакет к
-     `PCI\VEN_8086&DEV_4220` через `UpdateDriverForPlugAndPlayDevices`;
-   * создаёт ярлыки в меню «Пуск» и запись в «Программах и компонентах».
+   Установщик копирует файлы в `C:\Program Files\iwi2200`, включает
+   `TESTSIGNING`, выполняет `pnputil -a iwi2200.inf`, принудительно привязывает
+   пакет к `PCI\VEN_8086&DEV_4220` через `iwi2200-bind.exe`, создаёт ярлыки в
+   меню «Пуск» и запись в «Программах и компонентах».
+3. При вопросе Windows о неподписанном драйвере выбрать
+   «Install this driver software anyway». Перезагрузить машину.
 
-   Установщик **заменяет** уже установленный драйвер адаптера, в том числе
-   рабочий `NETw2v32`. Если старый драйвер нужен — сначала сохраните его
-   пакет или убедитесь, что сможете снова скачать его из каталога Microsoft.
-   При вопросе Windows о неподписанном драйвере выберите
-   «Install this driver software anyway».
-3. Перезагрузить машину.
+> Тихая установка: `iwi2200-setup-0.2.0.exe /S`. Если при `pnputil` появится
+> запрос подтверждения неподписанного драйвера, его всё равно нужно подтвердить.
+> Если setup.exe недоступен или привязка не удалась: `install.bat` от
+> администратора либо ручной путь через Диспетчер устройств → «Обновить
+> драйвер» → «Установить с диска» → `iwi2200.inf`.
 
-> Тихая установка: `iwi2200-setup-0.1.2.exe /S`. Если setup.exe недоступен
-> или привязка не удалась, используйте `install.bat` либо ручной путь:
-> Диспетчер устройств → **Intel PRO/Wireless 2200BG** → «Обновить драйвер» →
-> «Выполнить поиск на этом компьютере» → «Выбрать драйвер из списка» →
-> «Установить с диска» → `iwi2200.inf` → «Install this driver software anyway».
-> Раньше использовался `pnputil -i -a`, но неподписанный пакет проигрывает по
-> рангу подписанному драйверу Intel, поэтому теперь используется явная
-> привязка через `iwi2200-bind.exe` (тот же API, что у `devcon update`).
+## 2. Проверка этапа 1
 
-## 2. Проверка, что драйвер загрузился
-
-1. Запустить `iwi2200-diag.exe` (от администратора не обязательно, но с ним
-   видно больше). В отчёте должен быть блок:
+1. Запустить `iwi2200-diag.exe` или ярлык **«Диагностика»** в меню «Пуск».
+   В отчёте должны быть:
 
    ```text
    [3a] Driver entry marker
@@ -66,66 +56,61 @@
      Interface version      0x00060014
      NDIS registered        yes
      NDIS register status   0x00000000
-     Build stage            stage0-skeleton
+     Build stage            stage1-eeprom
+
+   [3b] Stage 1 hardware probe
+     Stage 1 result         ok
+     EEPROM MAC             00:11:22:33:44:55
+     BAR0 length            0x... (..... bytes)
    ```
 
-   `Iwi2200DriverEntryRan = 1` означает, что ядро Windows загрузило
-   `iwi2200.sys` и вызвало `DriverEntry`. Это главный критерий этапа 0.
-2. Если метки нет, посмотрите код проблемы устройства и выполните в cmd от
-   администратора:
+   `Stage 1 result: ok` и **реальный MAC адаптера** — главный критерий этапа 1.
+   MAC можно сверить с наклейкой на карте или с `ipconfig /all`/свойствами
+   адаптера, когда на нём стоял официальный драйвер.
+2. Если `Stage 1 result` не `ok`, пришлите отчёт: в нём будет одна из причин:
 
-   ```cmd
-   sc start iwi2200
-   ```
+   | Результат | Что означает |
+   | --- | --- |
+   | `no-resources` | NDIS не вернул translated resources |
+   | `no-memory-bar` | в ресурсах нет памяти BAR0 |
+   | `bar-too-small` | окно BAR0 меньше 0x00300044 (EEPROM) |
+   | `map-failed` | не удалось вызвать `NdisMMapIoSpace` |
+   | `reset-clock-timeout` | чип не выставил `IWI_CTL_CLOCK_READY` |
+   | `reset-failed` | ошибка валидации регистров/сброса |
+   | `mac-read-failed` | ошибка чтения EEPROM |
+   | `bad-mac` | MAC нулевой/FF/ multicast — скорее всего, EEPROM прочитан неверно |
 
-   Код 39 / ошибка 127 означают, что образ не загрузился (подпись, формат или
-   импорт); пришлите лог. Код 10 означает, что образ загрузился и
-   `DriverEntry` отработал, а `MiniportInitializeEx` штатно вернул отказ —
-   это ожидаемо для этапа 0.
 3. При желании запустите DebugView 4.81 (Capture Kernel + Enable Verbose
-   Kernel Output) и включите адаптер в Диспетчере устройств. В логе должны
-   быть строки:
+   Kernel Output) и перезапустите адаптер в Диспетчере устройств. В логе
+   должна быть строка:
 
    ```text
-   [IWI2200] [info] DriverEntry: Intel PRO/Wireless 2200BG, NDIS 6.20, build ...
-   [IWI2200] [info]   interface: Native 802.11 (ExtSTA), PCI\VEN_8086&DEV_4220
-   [IWI2200] [info]   characteristics: type=0x8a rev=2 size=80 (80 bytes)
-   [IWI2200] [info] NdisMRegisterMiniportDriver: success (handle=...)
-   [IWI2200] [info] MiniportInitializeEx: handle=... init-params=...
-   [IWI2200] [info]   init: header type=0x81 rev=1 size=... flags=0x00000000
-   [IWI2200] [info]   init: ifIndex=N netLuid=0x...
-   [IWI2200] [warn]   hardware layer not implemented in Stage 0 - adapter stays down
+   [IWI2200] [info] MAC = 00:11:22:33:44:55
    ```
 
-   Если вместо `success` написано
-   `NdisMRegisterMiniportDriver failed: NDIS_STATUS_BAD_CHARACTERISTICS`,
-   пришлите лог: это единственное место, где рукописный NDIS-заголовок может
-   разойтись с реальным NDIS.
+4. Устройство по-прежнему должно показывать **код 10**: после чтения MAC
+   `MiniportInitializeEx` намеренно возвращает отказ. Сети Wi-Fi не
+   сканируются.
 
-## 3. Ожидаемое состояние устройства
+## 3. Что прислать разработчику
 
-* Диспетчер устройств: жёлтый значок, **Код 10** или **Код 28** (зависит от
-  того, как Windows обработает неудачный старт).
-* `iwi2200-diag.exe` показывает адаптер, службу `iwi2200`, версию `.sys` и
-  метку `DriverEntry`.
-* Сети Wi-Fi не сканируются, подключения нет — это этапы 3–4.
+Предпочтительный способ — **один файл**:
 
-## 4. Что прислать разработчику
+1. Запустить `iwi2200-report.exe` (ярлык **«Собрать отчёт (один zip)»** в меню
+   «Пуск» или файл в `C:\Program Files\iwi2200`).
+2. Рядом с инструментом (или на Рабочем столе, если папка Program Files
+   недоступна для записи) появится `iwi2200-report-YYYYMMDD-HHMMSS.zip`.
+3. Прислать этот zip. Внутри: `diag.txt` с блоками `[3a]`/`[3b]`,
+   `bugchecks.txt`, `system-errors.txt`, `pnputil.txt`, `driverquery.txt`,
+   `service.txt`, `sc-start.txt`, `pnp-devices.txt`, `systeminfo.txt`,
+   `bcdedit.txt`, `setupapi.dev.log` (последние 400 КиБ) и `report-info.txt`.
 
-1. Папку, созданную `collect-logs.bat` (внутри: `systeminfo.txt`,
-   `bcdedit.txt`, `bugchecks.txt`, `pnputil.txt`, `service.txt`, `diag.txt`,
-   `sc-start.txt`, `setupapi.dev.log`, `dbgview.log` при наличии DebugView 4.81).
-2. Скриншот Диспетчера устройств со свойствами адаптера (вкладки «Драйвер» и
-   «Сведения» → «Код проблемы»).
-3. Строку из блока `[3a] Driver entry marker`: есть ли `DriverEntry ran: yes`.
-4. Если была перезагрузка/BSOD — `C:\Windows\Minidump\*.dmp` и вывод
-   `!analyze -v` (если есть чем открыть).
+Альтернатива: папка из `collect-logs.bat`.
 
-Сложить всё в `logs/` репозитория (файлы логов в git не попадают, см.
-`.gitignore`) и сообщить о результате — по нему будет написан регрессионный
-тест и начнётся этап 1.
+Если после обновления был BSOD — дополнительно `C:\Windows\Minidump\*.dmp`
+(или `C:\Windows\MEMORY.DMP`) и вывод `!analyze -v`.
 
-## 5. Откат и возврат Wi-Fi
+## 4. Откат и возврат Wi-Fi
 
 1. Запустить ярлык **«Удалить драйвер iwi2200»** в меню «Пуск» (или
    `C:\Program Files\iwi2200\uninstall.exe`, либо `uninstall.bat` от

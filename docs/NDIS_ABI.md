@@ -56,6 +56,20 @@ Revisions matter: revision 2 is the NDIS 6.1+ layout (it adds
 `SynchronousOidRequestHandler` only in NDIS 6.80. Windows 7's NDIS 6.20
 accepts revision 2, which is what `src/ndis/driver.c` sets.
 
+## Stage 1 mapping APIs
+
+Stage 1 adds the following real NDIS exports to the import library:
+
+| Import (x86 decoration) | DLL | Notes |
+| --- | --- | --- |
+| `NdisMGetDeviceProperty@24` | `ndis.sys` | six pointers; `AllocatedResourcesTranslated` must be `NULL` before the call |
+| `NdisMMapIoSpace@20` | `ndis.sys` | four arguments, but `NDIS_PHYSICAL_ADDRESS` occupies 8 stack bytes |
+| `NdisMUnmapIoSpace@12` | `ndis.sys` | three pointer/ULONG arguments |
+| `KeStallExecutionProcessor@4` | `hal.dll` | NOT an `ntoskrnl.exe` export (the GMA 900 load test hit error 127 for this) |
+
+`NdisMMapIoSpace@16` (assuming a 4-byte physical address) fails at link time
+on x86; the correct stdcall decoration is `@20`.
+
 ## How it is checked
 
 Three independent mechanisms:
@@ -90,14 +104,16 @@ verification loop must work fully offline.
 
 ## What is still unverified
 
-* The **calling convention** of every callback is taken to be `__stdcall`
-  (`NTAPI`), as documented; MinGW emits it and the PE imports resolve
-  correctly, but only a real Windows load proves it.
-* Transcribed structures that are only touched through pointers in Stage 0
+* The **calling convention** (`__stdcall`/`NTAPI`) of `DriverEntry`,
+  `NdisMRegisterMiniportDriver` and `MiniportInitializeEx` was exercised by the
+  Stage 0 hardware test (the adapter reached Code 10 and the driver logged its
+  init parameters). The remaining callbacks are not reached while the adapter
+  stays down.
+* Transcribed structures that are only touched through pointers in Stage 1
   (`NDIS_OID_REQUEST`, `NDIS_MINIPORT_PAUSE_PARAMETERS`,
   `NDIS_MINIPORT_RESTART_PARAMETERS`) are forward declared on purpose; they
   will be transcribed when their handlers are implemented.
-* Windows 7 NDIS 6.20 accepts revision 2 of the characteristics structure
-  according to the WDK documentation; the first hardware test will confirm it
-  in `DbgView` (a rejected structure is returned as
-  `NDIS_STATUS_BAD_CHARACTERISTICS` and is logged by `DriverEntry`).
+* The Stage 0 hardware test on the Acer Aspire 1640 confirmed that Windows 7
+  NDIS 6.20 accepts revision 2 and that the marker after
+  `NdisMRegisterMiniportDriver` reads success. The Stage 1 imports above have
+  been checked by cross-building but still need their first load on Windows 7.

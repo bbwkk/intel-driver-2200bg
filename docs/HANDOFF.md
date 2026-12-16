@@ -5,71 +5,48 @@
 
 ## 1. Текущий этап
 
-**Этап 0 — аудит тулчейна и скелет драйвера. Реализован и подтверждён на
-реальном Acer Aspire 1640 (Windows 7 SP1 x86) по логам от 2026-12-16 22:51.
-Следующий этап — 1 (PCI BAR0, сброс и EEPROM), ещё не начат.**
+**Этап 1 (PCI BAR0, сброс чипа, MAC из EEPROM) реализован, но на реальном
+2200BG ещё не проверялся. Этап 0 подтверждён на Acer Aspire 1640
+(Windows 7 SP1 x86) 2026-12-16.**
 
-Сделано в рамках этапа:
+Сделано в рамках этапа 0 ранее:
 
-* структура репозитория по §6 ТЗ (`src/{common,ndis,hal,fw}`, `inf/`, `build/`,
-  `docs/`, `tests/`, `tools/`, `scripts/windows/`);
-* воспроизводимый тулчейн без root (`build/bootstrap_toolchain.sh`) и
-  отдельный rootless NSIS (`build/bootstrap_nsis.sh`);
-* NDIS 6.20 каркас: `DriverEntry`, `MiniportInitializeEx`, `MiniportHaltEx` и
-  все обязательные коллбеки, регистрация через
-  `NdisMRegisterMiniportDriver()`;
-* собственный слой совместимости NDIS 6.20 (`src/ndis/ndis_compat.h`), сверенный
-  с реальными заголовками WDK (см. `docs/NDIS_ABI.md`);
-* логирование `[IWI2200]` через `DbgPrintEx(DPFLTR_IHVNETWORK_ID, ...)` + кольцо
-  последних 32 строк (для дампа при halt/зависании);
-* карта регистров 2200BG по iwi(4) (`src/hal/iwi_regs.h`), 172 константы
+* структура репозитория по §6 ТЗ, NDIS 6.20 каркас `DriverEntry`/минипорт и
+  все обязательные коллбеки;
+* собственный слой NDIS 6.20 (`src/ndis/ndis_compat.h`), сверенный с WDK;
+* логирование `[IWI2200]` через `DbgPrintEx` + кольцо последних 32 строк;
+* карта регистров 2200BG по `iwi(4)` (`src/hal/iwi_regs.h`), 172 константы
   машинно сверены с `docs/reference/iwi/if_iwireg.h`;
-* INF для NDIS 6.20 + линтер, упаковка `dist/`, диагностическая утилита;
-* **графический NSIS-установщик** `iwi2200-setup-0.1.2.exe` по образцу
-  установщика GMA 900: выбор языка, страница параметров, тестовая подпись,
-  `pnputil -a`, принудительная привязка, ярлыки в «Пуск», запись в
-  «Программах и компонентах», нативный деинсталлятор и режим `/S`.
+* INF, линтеры, `iwi2200-diag.exe`, `iwi2200-bind.exe`, rootless-тулчейн,
+  NSIS-установщик и нативный деинсталлятор.
 
-В сессии 2026-12-16 (после изучения `bbwkk/intel-driver-gma900` и его
-последнего релиза `v1.3.0-preview.41`):
+Этап 1 в этой сессии:
 
-* установка переведена на надёжную схему: `pnputil -a` + принудительная
-  привязка `iwi2200-bind.exe` через `UpdateDriverForPlugAndPlayDevicesW`
-  (`INSTALLFLAG_FORCE`) — без неё неподписанный пакет проигрывает подписанному
-  Intel-драйверу по рангу;
-* `DriverEntry` пишет метку в ключ службы (`Iwi2200DriverEntryRan`,
-  `Iwi2200BuildStage`, `Iwi2200NdisRegistered`,
-  `Iwi2200NdisRegisterStatus`); `iwi2200-diag.exe` выводит её в блоке
-  `[3a] Driver entry marker`. Это позволяет проверить загрузку образа без
-  DebugView, современная версия которого не работает на Windows 7;
-* `inf/iwi2200.inf` больше не ссылается на отсутствующий `CatalogFile`;
-  линтер разрешает отсутствие каталога подписи, но требует, чтобы при
-  указанном `CatalogFile` файл `.cat` реально существовал;
-* `install.bat`, `uninstall.bat`, `collect-logs.bat` переписаны без ловушек
-  cmd.exe (скобки в `echo` внутри блоков, `pnputil -f -d` для Windows 7,
-  read-only носитель, `sc start`, `setupapi.dev.log`); добавлены
-  `scripts/bat_lint.py` (4 файла) и `diagnostics.bat`;
-* добавлен нативный деинсталлятор `iwi2200-uninstall.exe` и NSIS-скрипт
-  `installer/iwi2200.nsi`; установщик собирается при наличии `makensis`,
-  иначе сборка печатает предупреждение и продолжается без setup.exe;
-* добавлен `iwi2200-rootdev.exe` — создаёт/удаляет root-enumerated тестовое
-  устройство `ROOT\IWI2200_TEST\0000` с Hardware ID
-  `PCI\VEN_8086&DEV_4220` для проверки загрузки драйвера в VM без железа;
-* `build/bootstrap_toolchain.sh` умеет скачать индекс пакетов без curl/wget
-  (через python3), не передаёт `--sysroot` утилите `dlltool` и не
-  перераспаковывает .toolchain, если он уже готов;
-* найден и описан **рабочий официальный драйвер** Intel 9.1.2.10 для
-  Windows 7 x86 — см. `docs/OFFICIAL_DRIVER_WIN7.md`. Это не часть проекта
-  `iwi2200`, а готовое решение для ноутбука на время разработки.
-* **2026-12-16 22:51 — этап 0 подтверждён на реальном ноутбуке.** По
-  `setupapi.dev.log`: установщик `iwi2200-setup-0.1.2.exe` выполнил
-  `pnputil -a` из `C:\Program Files\iwi2200` (22:47:45), опубликовал
-  `oem7.inf` и запустил `iwi2200-bind.exe` (22:48:04). После перезагрузки
-  `iwi2200-diag.exe` показал адаптер
-  `PCI\VEN_8086&DEV_4220&SUBSYS_27018086&REV_05`, версию драйвера 0.1.2.0,
-  `DriverEntry ran: yes`, интерфейс `0x00060014`, `NDIS registered: yes`,
-  статус `0x00000000`, службу `RUNNING` и код проблемы 10
-  (`CM_PROB_FAILED_START`). Wi-Fi намеренно не работает — это этап 0.
+* добавлен `src/hal/iwi_hw.c` / `iwi_hw.h`: последовательности
+  `iwi_stop_master`/`iwi_reset` и `iwi_read_prom_word` из `if_iwi.c`,
+  вынесенные из NDIS и тестируемые на мок-регистрах;
+* `MiniportInitializeEx` теперь вызывает `NdisMGetDeviceProperty()`, находит
+  translated BAR0, маппит его `NdisMMapIoSpace()`, сбрасывает чип, читает MAC
+  из EEPROM, пишет его в лог и в ключ службы и освобождает BAR0
+  `NdisMUnmapIoSpace()`. После этого функция по-прежнему возвращает
+  `NDIS_STATUS_NOT_SUPPORTED`;
+* в лог добавлена строка `[IWI2200] [info] MAC = xx:xx:xx:xx:xx:xx`;
+* в ключ службы добавлены `Iwi2200Stage1Result` (строка: `ok`,
+  `no-resources`, `no-memory-bar`, `bar-too-small`, `map-failed`,
+  `reset-clock-timeout`, `reset-failed`, `mac-read-failed`, `bad-mac`),
+  `Iwi2200Bar0Length` и `Iwi2200Mac`;
+* `Iwi2200BuildStage` теперь `stage1-eeprom` (на входе `stage1-entry`);
+* `iwi2200-diag.exe` выводит новый блок `[3b] Stage 1 hardware probe`;
+* добавлен `iwi2200-report.exe` по образцу `gma900-report.exe`: запускает
+  `iwi2200-diag.exe`, собирает системные/BugCheck/служба/setupapi логи и
+  упаковывает всё в один `iwi2200-report-*.zip`. ZIP пишется своим
+  `tools/zipmini.h`; если папка инструмента недоступна для записи, отчёт
+  сохраняется на Рабочем столе или в `%TEMP%`;
+* установщик `iwi2200-setup-0.2.0.exe` включает `iwi2200-report.exe` и ярлык
+  «Собрать отчёт»; версия драйвера/INF — `0.2.0.0`;
+* добавлены импорт-библиотеки `hal.def`/`hal64.def`:
+  `KeStallExecutionProcessor` берётся из `hal.dll` (как выяснилось в GMA 900);
+* юнит-тесты HAL: 5 новых кейсов, всего 124 проверки.
 
 ## 2. Сборка
 
@@ -82,9 +59,9 @@
 
 Он собирает юнит-тесты (ASan/UBSan), кросс-компилирует `.sys` под x86 и x64,
 собирает вариант с отключённой регистрацией, собирает `iwi2200-diag.exe`,
-`iwi2200-bind.exe`, `iwi2200-rootdev.exe`, `iwi2200-uninstall.exe`, сверяет
-карту регистров, линтит INF и `.bat`, собирает NSIS setup.exe и упаковывает
-`dist/` (tar.gz и zip).
+`iwi2200-bind.exe`, `iwi2200-rootdev.exe`, `iwi2200-uninstall.exe`,
+`iwi2200-report.exe`, сверяет карту регистров, линтит INF и `.bat`, собирает
+NSIS setup.exe и упаковывает `dist/` (tar.gz и zip).
 
 Явные команды кросс-сборки (то, что делает скрипт):
 
@@ -92,6 +69,7 @@
 # импорт-библиотеки
 .toolchain/bin/dlltool32 -k -d src/ndis/imports/ntoskrnl.def -l build/imports_x86/libntoskrnl.a
 .toolchain/bin/dlltool32 -k -d src/ndis/imports/ndis.def     -l build/imports_x86/libndis.a
+.toolchain/bin/dlltool32 -k -d src/ndis/imports/hal.def      -l build/imports_x86/libhal.a
 
 # x86
 .toolchain/bin/i686-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -O2 \
@@ -103,132 +81,118 @@
 .toolchain/bin/i686-w64-mingw32-gcc -shared -nostdlib -Wl,--subsystem,native \
     -Wl,--entry,_DriverEntry@8 -Wl,--disable-stdcall-fixup \
     -Wl,--no-insert-timestamp -o build/sys_x86/iwi2200.sys build/obj_x86/*.o \
-    -Lbuild/imports_x86 -lndis -lntoskrnl
+    -Lbuild/imports_x86 -lndis -lntoskrnl -lhal
 ```
 
 Для x64 — те же команды с `x86_64-w64-mingw32-gcc`, `dlltool64`,
-`imports/ndis64.def`/`ntoskrnl64.def` и `--entry=DriverEntry`.
+`imports/*64.def` и `--entry=DriverEntry`.
 
 Статус последней компиляции:
 
 ```text
-unit tests   : 91 assertions, 0 failures (ASan + UBSan)
-driver x86   : PE32 native, imports ndis.sys + ntoskrnl.exe
-driver x64   : PE32+ native, imports ndis.sys + ntoskrnl.exe
+unit tests   : 124 assertions, 0 failures (ASan + UBSan)
+driver x86   : PE32 native, 27386 bytes,
+               imports hal.dll + ndis.sys + ntoskrnl.exe
+driver x64   : PE32+ native, 26813 bytes, same module list
 registers    : 172 constants verified, 0 mismatch(es)
 INF lint     : OK (inf/inf_lint.py --strict)
 batch lint   : 4 file(s) OK
-installer    : dist/iwi2200-setup-0.1.2.exe (NSIS, x86)
-zip          : dist/iwi2200-0.1.2-stage0.zip
+installer    : dist/iwi2200-setup-0.2.0.exe (NSIS, x86)
+zip          : dist/iwi2200-0.2.0-stage1.zip
 ```
 
-Импорты x86/x64 (проверено чтением таблицы импорта): `ndis.sys` —
-`NdisMRegisterMiniportDriver`, `NdisMDeregisterMiniportDriver`;
+Импорты x86/x64 (проверено чтением таблицы импорта):
+`ndis.sys` — `NdisMRegisterMiniportDriver`,
+`NdisMDeregisterMiniportDriver`, `NdisMGetDeviceProperty`, `NdisMMapIoSpace`,
+`NdisMUnmapIoSpace`; `hal.dll` — `KeStallExecutionProcessor`;
 `ntoskrnl.exe` — `DbgPrintEx`, `RtlInitUnicodeString`, `ZwOpenKey`,
-`ZwSetValueKey`, `ZwClose`.
+`ZwSetValueKey`, `ZwClose`. У `NdisMMapIoSpace` на x86 декорация `@20`,
+потому что `NDIS_PHYSICAL_ADDRESS` передаётся как 8-байтовое значение.
 
-Публикация: релиз **v0.1.2** (prerelease) с `iwi2200-setup-0.1.2.exe`,
-zip-пакетом, `.sys`, `.inf`, `iwi2200-diag.exe`, `iwi2200-bind.exe`,
-`iwi2200-rootdev.exe`, `iwi2200-uninstall.exe` и `sha256sums.txt`.
+Публикация: релиз **v0.2.0** (prerelease) с `iwi2200-setup-0.2.0.exe`,
+`iwi2200-report.exe`, zip-пакетом, `.sys`, `.inf`, `iwi2200-diag.exe`,
+`iwi2200-bind.exe`, `iwi2200-rootdev.exe`, `iwi2200-uninstall.exe` и
+`sha256sums.txt`.
 
 ## 3. Принятые решения
 
 1. **Тулчейн: MinGW-w64 + собственный заголовок NDIS 6.20.**
    WDK в Linux не компилируется GCC (`#error Compiler version not supported`),
-   а MinGW-DDK заканчивается на NDIS 5.1. Поэтому нужный срез NDIS 6.20
-   переписан в `src/ndis/ndis_compat.h`, а корректность проверяется тремя
-   способами (static asserts, host-тест, `tools/ndis_abi_check.py` против
-   реального WDK 10.0.26100). Значения — в `docs/NDIS_ABI.md`.
-2. **Этап 0 не трогает железо.** `MiniportInitializeEx` логирует параметры и
-   возвращает `NDIS_STATUS_NOT_SUPPORTED`; MMIO/DMA/прошивки нет. Такой `.sys`
-   устанавливается и не может уронить систему, что и требуется на этапе 0.
-3. **Карта регистров — из FreeBSD `if_iwireg.h`** (не «по памяти»), дословная
-   копия лежит в `docs/reference/iwi/`, происхождение и sha256 — в
-   `docs/reference/NOTES.md`. Значения, выведенные из packed-структур,
-   пересчитывает `tools/verify_regs.py`.
-4. **Логирование — своё кольцо + DbgPrintEx.** Кольцо нужно, чтобы в отчёт
-   оператора попала история событий, а не только последняя строка.
-5. **Сборка без libc** (`-nostdlib`, `-fno-builtin`), `memset/memcpy/memmove`
-   свои (`src/ndis/support.c`), форматтер свой (`src/common/iwi_fmt.c`).
-6. **Проверка загрузки без DebugView.** В `DriverEntry` пишется
-   `Iwi2200DriverEntryRan=1` в ключ службы, потому что DebugView 5.x не
-   запускается на Windows 7 (нужны API-set DLL Windows 8+). Для `DbgPrint`
-   годится DebugView 4.81, но основной источник истины — метка и
-   `iwi2200-diag.exe`.
-7. **Принудительная привязка.** `install.bat` и setup.exe вызывают
-   `iwi2200-bind.exe`; `pnputil -i -a` остаётся только резервным путём. Пакет
-   не подписан, поэтому Windows может выбрать уже установленный подписанный
-   драйвер.
-8. **`CatalogFile` не указывается, пока пакет не подписан.** Наличие строки
-   без `.cat` приводит к ошибке проверки подписи; линтер это ловит.
-9. **Официальный драйвер не заменяет цель проекта.** `NETw2v32` 9.1.2.10
-   рекомендуется оператору как временное рабочее решение и не входит в
-   репозиторий; собственный NDIS 6.20 драйвер остаётся целью проекта.
-10. **Установщик как у GMA 900.** NSIS 3 (Unicode) с MUI2/nsDialogs; setup.exe
-    не удаляет старую службу перед установкой (иначе она «marked for
-    deletion» до перезагрузки), а останавливает её и обновляет пакет.
-    Страница параметров и предупреждения явно говорят, что этап 0 не поднимает
-    Wi-Fi и заменяет официальный драйвер.
-11. **Root-устройство для VM.** `iwi2200-rootdev.exe` позволяет проверить
-    установку и `DriverEntry` без 2200BG. Это не замена тесту на реальной
-    PCI-карте: root-enumerated устройство даёт `CM_PROB_FAILED_ADD` (код 31).
+   а MinGW-DDK заканчивается на NDIS 5.1. Нужный срез NDIS 6.20 переписан в
+   `src/ndis/ndis_compat.h` и проверяется static assert'ами, host-тестом и
+   `tools/ndis_abi_check.py`. Значения — в `docs/NDIS_ABI.md`.
+2. **Этап 1 только читает железо.** `MiniportInitializeEx` маппит BAR0,
+   сбрасывает чип, читает EEPROM и освобождает BAR0; DMA/прошивки/колец ещё
+   нет. Возврат `NDIS_STATUS_NOT_SUPPORTED` сохраняет адаптер выключенным,
+   поэтому `WlanSvc` не видит недоделанный Native 802.11-адаптер.
+3. **HAL без Windows-типов.** `iwi_hw.c` получает три callback'а (MMIO
+   read/write и задержка в микросекундах). Это позволяет тестировать
+   последовательности сброса/EEPROM на мок-регистрах и не тащить `ntddk.h` в
+   переносимую логику.
+4. **MAC без DebugView.** `Iwi2200Mac` и `Iwi2200Stage1Result` пишутся в ключ
+   службы, а `iwi2200-diag.exe` выводит их в `[3b]`. DebugView 5.x на
+   Windows 7 не работает; DebugView 4.81 остаётся дополнительным каналом.
+5. **`KeStallExecutionProcessor` — из `hal.dll`**, не из `ntoskrnl.exe`.
+   Это учтено после разбора загрузки GMA 900 (иначе код 39/127).
+6. **`NdisMMapIoSpace` импортируется с декорацией `@20`** (x86): четыре
+   аргумента, но 64-битный физический адрес занимает 8 байт стека.
+   Неправильная `@16` даёт ошибку линковки, что и было поймано сборкой.
+7. **Отчёт — один zip.** `iwi2200-report.exe` не требует `zip.exe` или
+   PowerShell: используется переносимый `tools/zipmini.h` (метод stored,
+   CRC32). При недоступной для записи папке установки отчёт уходит на Рабочий
+   стол или в `%TEMP%`; ярлык в «Пуск» добавляет установщик.
+8. **Официальный драйвер не заменяет цель проекта.** `NETw2v32` 9.1.2.10
+   рекомендуется оператору как рабочий вариант и не входит в репозиторий.
+9. **`CatalogFile` не указывается, пока пакет не подписан.** Наличие строки
+   без `.cat` ломает проверку подписи; линтер это ловит.
 
 ## 4. Что известно / ограничения
 
-* В соседней Windows 7 VM (Windows 7 SP1 x86, Test Mode) выполнен smoke-тест
-  этапа 0: создано `ROOT\IWI2200_TEST\0000` с Hardware ID
-  `PCI\VEN_8086&DEV_4220`; пакет добавлен как `oem14.inf`; `iwi2200-bind.exe`
-  привязал его; `iwi2200-diag.exe` показал `DriverEntry ran: yes`,
-  `Interface version 0x00060014`, `NDIS registered: yes`,
-  `NDIS register status 0x00000000`, `Build stage stage0-skeleton`;
-  `sc start iwi2200` переводит службу в `RUNNING`; BSOD нет. Устройство
-  получает **код 31 (CM_PROB_FAILED_ADD)** — артефакт root-перечисления;
-  на реальном PCI-адаптере получен ожидаемый код 10, но отдельный
-  DbgPrint-лог `MiniportInitializeEx` на ноутбуке не снимался.
-* В VM нет карты 2200BG (только VirtIO Ethernet), поэтому Wi-Fi там не
-  проверить; Wi-Fi и BAR0/EEPROM проверяются только на Acer Aspire 1640.
-* Графический установщик `iwi2200-setup-0.1.2.exe` **проверен на реальном
-  Acer Aspire 1640**: файлы установлены в `C:\Program Files\iwi2200`, пакет
-  `oem7.inf` опубликован, `iwi2200-bind.exe` отработал. Деинсталляция и тихий
-  режим `/S` ещё не проверялись; их можно прогнать в Windows 7 VM.
-* На реальном Acer Aspire 1640 (Windows 7 SP1 x86, CPU Pentium M 1.73 ГГц,
-  BIOS Acer 3A05 от 03.09.2005) карта определилась как
-  `PCI\VEN_8086&DEV_4220&SUBSYS_27018086&REV_05` на `PCI-шина 6,
-  устройство 4, функция 0`. Драйвер 0.1.2.0 загрузился, служба `iwi2200`
-  `RUNNING`, устройство — код 10; BSOD после установки `iwi2200` не было.
-  В `bugchecks.txt` есть 4 записи `0x8E` (12:56, 17:18, 20:34, 21:22) и
-  2 записи `0x7E` от 15.12; они датированы **до** установки `iwi2200`
-  (22:47), а сигнатура `0x8E (0xC0000005, 0x00000002, ...)` совпадает с
-  известным BSOD GMA 900 preview.40, поэтому к `iwi2200` не относятся.
-* Официальный Intel 9.1.2.10 (`NETw2v32.sys`, `NETw2.inf`,
-  `NETw2v32.CAT`) из Microsoft Update Catalog подходит Aspire 1640
-  (`8086:4220:8086:2701`) и является рабочим вариантом для Windows 7 x86;
-  инструкция — `docs/OFFICIAL_DRIVER_WIN7.md`.
-* `iwi2200` этапа 0 не поднимает Wi-Fi и при установке заменяет драйвер на
-  адаптере. Код 10 в Диспетчере устройств — ожидаемый результат на реальной
-  карте.
-* Подпись: `osslsigncode` в песочнице нет, `dist/` собирается неподписанным;
-  на тестовой машине нужен `testsigning on` или F8. Для x86 Windows 7
-  необязательно требовать подпись, но режим `TESTSIGNING` включён скриптом и
-  установщиком.
-* На x64 Windows без тестовой подписи драйвер не загрузится; x64 пока только
-  проверяется кросс-компиляцией. Setup.exe намеренно отказывается работать на
-  64-битной Windows.
+* **Этап 0 подтверждён на реальном Acer Aspire 1640** (Windows 7 SP1 x86,
+  CPU Pentium M 1.73 ГГц, BIOS Acer 3A05 от 03.09.2005) по логам от
+  2026-12-16 22:51: адаптер `PCI\VEN_8086&DEV_4220&SUBSYS_27018086&REV_05`,
+  установка через `iwi2200-setup-0.1.2.exe` (setupapi: `pnputil -a` из
+  `C:\Program Files\iwi2200` в 22:47:45, `iwi2200-bind.exe` в 22:48:04,
+  опубликован `oem7.inf`), после перезагрузки `DriverEntry ran: yes`,
+  `NDIS registered: yes`, код устройства 10 (`CM_PROB_FAILED_START`).
+  В `bugchecks.txt` 4 × `0x8E` (12:56, 17:18, 20:34, 21:22) и 2 × `0x7E` от
+  15.12 — все **до** установки `iwi2200`, сигнатура `0x8E` совпадает с
+  известным BSOD GMA 900 preview.40, к `iwi2200` не относятся.
+* **Этап 1 на реальном 2200BG ещё не проверялся** — ждёт установки
+  `0.2.0` на Acer и отчёта. Ожидается код 10 и `Stage 1 result: ok`.
+* В Windows 7 VM нет карты 2200BG (только VirtIO Ethernet). Root-тестовое
+  устройство даёт `CM_PROB_FAILED_ADD` (код 31) до `MiniportInitializeEx`,
+  поэтому Stage 1 там полноценно не проверить. В этой сессии VM зависла/не
+  принимала ввод во время попытки прогона — перед следующим тестом её нужно
+  перезапустить/проверить.
+* `iwi2200-report.exe` собран и включён в пакет, но его запуск на Windows 7
+  ещё не подтверждён (VM была недоступна). Проверить при следующем доступе к
+  VM или на ноутбуке: должен появиться `iwi2200-report-*.zip` с `diag.txt`
+  внутри.
+* Деинсталлятор `iwi2200-setup-0.2.0.exe` и тихий режим `/S` на реальной
+  машине ещё не проверялись; установка `setup.exe` этапа 0 проверена.
+* `iwi2200` этапа 1 **не поднимает Wi-Fi**. При установке он заменяет
+  официальный `NETw2v32`; для возврата Wi-Fi нужен официальный Intel 9.1.2.10.
+* Подпись: `osslsigncode` в песочнице нет, `dist/` неподписан; на тестовой
+  машине нужен `testsigning on` или F8. Setup.exe намеренно отказывается
+  работать на 64-битной Windows; x64 пока только кросс-компиляция.
 
 ## 5. Следующий конкретный шаг
 
-Этап 0 подтверждён на реальной карте. Начинать **этап 1**:
+1. Установить `iwi2200-setup-0.2.0.exe` на Acer Aspire 1640 (Windows 7 x86),
+   перезагрузиться, запустить `iwi2200-diag.exe`.
+2. Проверить `[3a]`: `Build stage = stage1-eeprom`, `DriverEntry ran: yes`;
+   `[3b]`: `Stage 1 result = ok` и реальный MAC (сверить с наклейкой/прежним
+   официальным драйвером). Устройство должно показывать код 10.
+3. Запустить `iwi2200-report.exe` и прислать `iwi2200-report-*.zip`.
+4. Если результата `ok` нет — прислать отчёт; код причины в `Stage 1 result`
+   укажет, где остановиться (см. таблицу в `docs/TEST_CHECKLIST.md`).
 
-1. `NdisMGetDeviceProperty()` → `TranslatedResources` → `NdisMMapIoSpace(BAR0)`;
-2. программный сброс (`IWI_CSR_RST`) и проверка `IWI_CSR_INTR`;
-3. чтение MAC из EEPROM (`IWI_MEM_EEPROM_CTL`, `IWI_EEPROM_MAC`) и вывод его в
-   `DbgView` строкой `[IWI2200] MAC = ...`;
-4. корректный `NdisMUnmapIoSpace` в `MiniportHaltEx` (проверка на утечки).
+Только после подтверждения этапа 1 начинать **этап 2** (прошивка
+`ipw2200-bss.fw`, ISR/DPC, RF-kill). На этапе 2 понадобятся:
 
-Дополнительно к этапу 1: дублировать MAC в ключ службы (например,
-`Iwi2200Mac`) и показывать его в `iwi2200-diag.exe`, потому что DebugView 5.x
-на Windows 7 не работает. После сборки этапа 1 прогнать setup.exe на Acer
-1640 и прислать новые логи. Проверку деинсталлятора/`/S` можно совместить с
-этой установкой в Windows 7 VM. Для работающего Wi-Fi у оператора
-по-прежнему остаётся официальный Intel 9.1.2.10 (`NETw2v32`) по
-`docs/OFFICIAL_DRIVER_WIN7.md`.
+1. загрузка `bootcode → ucode → main` на `PASSIVE_LEVEL`;
+2. `NdisMRegisterInterruptEx`/`MiniportInterrupt`/`MiniportInterruptDPC` по
+   дисциплине IRQL из `AGENTS.md`;
+3. чтение `IWI_CSR_IO`/`IWI_IO_RADIO_ENABLED` и `OID_DOT11_HARDWARE_PHY_STATE`;
+4. метка `IWI_INTR_FW_INITED` в логе/ключе службы.
