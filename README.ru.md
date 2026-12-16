@@ -78,6 +78,11 @@ FullMAC-адаптера поколения Centrino. Верхний слой �
   что у `devcon update`), поэтому пакет не проигрывает уже установленному
   подписанному драйверу. `scripts/bat_lint.py` защищает `.bat` от ловушек
   cmd.exe со скобками и перенаправлениями, найденных в проекте GMA 900.
+- **Графический установщик NSIS, как у GMA 900** — выбор языка, страница
+  параметров, переключатель тестовой подписи, принудительная привязка
+  драйвера, ярлыки в меню «Пуск», запись в «Программах и компонентах»,
+  нативный тихий деинсталлятор и режим `/S`. Проверка Win32 не даёт
+  запустить x86-установщик на 64-битной Windows.
 - **Сборка без libc** — собственный форматтер, `memset/memcpy/memmove`, PE
   native subsystem, `-Wall -Wextra -Werror` на обеих архитектурах.
 - **Воспроизводимый тулчейн без root** — `build/bootstrap_toolchain.sh`
@@ -110,18 +115,20 @@ FullMAC-адаптера поколения Centrino. Верхний слой �
 ```sh
 # Debian / Ubuntu
 sudo apt-get install build-essential gcc-mingw-w64-i686 \
-                     gcc-mingw-w64-x86-64 python3
+                     gcc-mingw-w64-x86-64 python3 nsis
 
 # если компиляторов нет и нет root (например, в песочнице CI)
 ./build/bootstrap_toolchain.sh
+# если makensis всё ещё отсутствует (ставится только NSIS, без компиляторов)
+./build/bootstrap_nsis.sh
 
 # обязательный контур проверки
 ./build/build_and_test.sh
 ```
 
 Готовая сборка этапа 0 лежит в
-[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.1)
-(`iwi2200-0.1.1-stage0.zip`).
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.2)
+(`iwi2200-setup-0.1.2.exe` и `iwi2200-0.1.2-stage0.zip`).
 
 Скрипт прогоняет тесты, кросс-компилирует драйвер под x86 и x64, проверяет PE
 (подсистема, машина, импорты), собирает вариант с отключённой регистрацией,
@@ -132,13 +139,17 @@ dist/
 ├── iwi2200.sys             NDIS 6.20 miniport, Windows 7 x86
 ├── iwi2200-x64.sys         x64 сборка (проверка переносимости)
 ├── iwi2200.inf             установка, PCI\VEN_8086&DEV_4220
+├── iwi2200-setup-0.1.2.exe графический установщик (NSIS)
 ├── iwi2200-diag.exe        диагностика на целевой машине
 ├── iwi2200-bind.exe        принудительная привязка INF к адаптеру 2200BG
-├── install.bat             установка (от администратора)
+├── iwi2200-uninstall.exe   нативный деинсталлятор для setup.exe
+├── iwi2200-rootdev.exe     тестовое root-устройство (только для VM)
+├── install.bat             установка скриптом
 ├── uninstall.bat           удаление
 ├── collect-logs.bat        сбор логов, BugCheck и DebugView
-├── iwi2200-ndis620-0.1.1.0.tar.gz
-├── iwi2200-0.1.1-stage0.zip
+├── diagnostics.bat         диагностика с видимым окном консоли
+├── iwi2200-ndis620-0.1.2.0.tar.gz
+├── iwi2200-0.1.2-stage0.zip
 └── README-INSTALL.txt
 ```
 
@@ -153,21 +164,34 @@ dist/
 | Вариант без регистрации | сборка с `IWI2200_NDIS_REGISTER=0` (аварийный путь) |
 | Регистры | 172 константы против `docs/reference/iwi/if_iwireg.h` |
 | INF | `inf/inf_lint.py --strict` |
-| BAT-хелперы | `scripts/bat_lint.py` (3 файла) |
+| BAT-хелперы | `scripts/bat_lint.py` (4 файла) |
+| Установщик | NSIS setup.exe + нативный `iwi2200-uninstall.exe` |
 | Упаковка | `dist/` + `sha256sums.txt` + архив |
 
 ## Установка на целевую машину
 
-1. Скопировать содержимое `dist/` на машину с 2200BG (эталон — Acer 1640).
-2. ПКМ по `install.bat` → **«Запуск от имени администратора»**: включает
-   `TESTSIGNING`, добавляет `iwi2200.inf` в хранилище и принудительно
-   привязывает его через `iwi2200-bind.exe`. Пакет неподписанный и заменяет
-   драйвер, уже привязанный к адаптеру.
-3. Перезагрузить машину и запустить `iwi2200-diag.exe`: в блоке
-   `[3a] Driver entry marker` должно быть `DriverEntry ran: yes`. DebugView
-   необязателен (версия 4.81 работает на Windows 7, текущая 5.x — нет).
+1. Скопировать `iwi2200-setup-0.1.2.exe` на машину с 2200BG (эталон — Acer
+   1640) и запустить. Установщик предлагает английский/русский интерфейс,
+   включает `TESTSIGNING`, добавляет `iwi2200.inf` в хранилище и
+   принудительно привязывает его через `iwi2200-bind.exe`, создаёт ярлыки в
+   меню «Пуск» и запись в «Программах и компонентах». Пакет неподписанный и
+   заменяет драйвер, уже привязанный к адаптеру, включая рабочий официальный
+   Intel.
+2. Ответить **«Установить этот драйвер, несмотря на предупреждение»**, когда
+   Windows спросит о неподписанном драйвере, и перезагрузиться.
+3. Запустить `iwi2200-diag.exe` или ярлык **«Диагностика»** в меню «Пуск»:
+   в блоке `[3a] Driver entry marker` должно быть `DriverEntry ran: yes`.
+   DebugView необязателен (версия 4.81 работает на Windows 7, текущая 5.x —
+   нет).
 
-Вручную то же самое:
+Тихая установка и удаление:
+
+```cmd
+iwi2200-setup-0.1.2.exe /S
+"C:\Program Files\iwi2200\uninstall.exe" /S
+```
+
+Скриптовый установщик (`install.bat`) делает то же самое; ручные команды:
 
 ```cmd
 bcdedit /set testsigning on
@@ -178,8 +202,9 @@ iwi2200-bind.exe
 > [!WARNING]
 > Сборка не подписана (в песочнице нет `osslsigncode`). Дополнительно может
 > понадобиться пункт F8 «Disable Driver Signature Enforcement». Удаление —
-> `uninstall.bat` от администратора; официальный пакет Intel NETw2v32 он не
-> удаляет. Этап 0 не поднимает Wi-Fi.
+> ярлык **«Удалить драйвер iwi2200»** в меню «Пуск», `uninstall.exe` или
+> `uninstall.bat`; ни один из них не удаляет официальный пакет Intel
+> NETw2v32. Этап 0 не поднимает Wi-Fi.
 
 ## Диагностика
 
@@ -248,11 +273,12 @@ src/hal/       карта регистров 2200BG (iwi(4)), header-only
 src/fw/        загрузчик прошивки (этап 2)
 inf/           iwi2200.inf + inf_lint.py
 tests/         нативные тесты (ASan/UBSan) и framework
-tools/         iwi2200_diag.c, iwi2200_bind.c, pe_check.py, verify_regs.py,
-               ndis_abi_check.py
-build/         build_and_test.sh, bootstrap_toolchain.sh
+tools/         iwi2200_diag.c, iwi2200_bind.c, iwi2200_uninstall.c,
+               iwi2200_rootdev.c, pe_check.py, verify_regs.py, ndis_abi_check.py
+installer/     iwi2200.nsi (графический установщик NSIS)
+build/         build_and_test.sh, bootstrap_toolchain.sh, bootstrap_nsis.sh
 scripts/       bat_lint.py
-scripts/windows/ install.bat, uninstall.bat, collect-logs.bat
+scripts/windows/ install.bat, uninstall.bat, collect-logs.bat, diagnostics.bat
 docs/          HANDOFF.md, TEST_CHECKLIST.md, OFFICIAL_DRIVER_WIN7.md,
                NDIS_ABI.md, reference/
 ```
@@ -272,7 +298,9 @@ $ ./build/build_and_test.sh
 ==> INF lint
 iwi2200.inf: OK (0 warning(s))
 ==> batch helper lint
-batch lint: 3 file(s) OK
+batch lint: 4 file(s) OK
+==> build Windows installer (NSIS)
+    installer: dist/iwi2200-setup-0.1.2.exe
 BUILD AND TEST OK
 ```
 

@@ -78,6 +78,11 @@ cannot drift apart.
   as `devcon update`), so an unsigned package is not outranked by an existing
   signed driver. `scripts/bat_lint.py` guards the `.bat` helpers against the
   cmd.exe parenthesis/redirection traps found in the GMA 900 project.
+- **Graphical NSIS installer like the GMA 900 setup** — language selection,
+  options page, test-signing switch, force-bound driver, Start Menu shortcuts,
+  a Programs and Features entry, a native silent uninstaller and `/S` mode.
+  Win32 checks stop the x86 installer on 64-bit Windows before anything is
+  changed.
 - **No libc in the driver** — its own formatter, `memset/memcpy/memmove`, PE
   native subsystem, `-Wall -Wextra -Werror` on both architectures.
 - **Reproducible rootless toolchain** — `build/bootstrap_toolchain.sh`
@@ -110,18 +115,20 @@ You need Linux x86_64, `bash`, `python3` and MinGW-w64:
 ```sh
 # Debian / Ubuntu
 sudo apt-get install build-essential gcc-mingw-w64-i686 \
-                     gcc-mingw-w64-x86-64 python3
+                     gcc-mingw-w64-x86-64 python3 nsis
 
 # if there is no compiler and no root (e.g. a CI sandbox)
 ./build/bootstrap_toolchain.sh
+# if makensis is still missing (only NSIS, no compiler re-extraction)
+./build/bootstrap_nsis.sh
 
 # the mandatory verification loop
 ./build/build_and_test.sh
 ```
 
 The stage 0 build is published in
-[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.1)
-(`iwi2200-0.1.1-stage0.zip`).
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.2)
+(`iwi2200-setup-0.1.2.exe` and `iwi2200-0.1.2-stage0.zip`).
 
 The script runs the tests, cross compiles the driver for x86 and x64, checks
 the PE image (subsystem, machine, imports), builds the registration-disabled
@@ -132,13 +139,17 @@ dist/
 ├── iwi2200.sys             NDIS 6.20 miniport, Windows 7 x86
 ├── iwi2200-x64.sys         x64 build (portability check)
 ├── iwi2200.inf             installer, PCI\VEN_8086&DEV_4220
+├── iwi2200-setup-0.1.2.exe graphical installer (NSIS)
 ├── iwi2200-diag.exe        diagnostics for the target machine
 ├── iwi2200-bind.exe        force-binds the INF to the 2200BG adapter
-├── install.bat             elevated install
+├── iwi2200-uninstall.exe   native uninstaller used by setup.exe
+├── iwi2200-rootdev.exe     root-enumerated test device (VM only)
+├── install.bat             script install
 ├── uninstall.bat           removal
 ├── collect-logs.bat        BugCheck + DebugView log collection
-├── iwi2200-ndis620-0.1.1.0.tar.gz
-├── iwi2200-0.1.1-stage0.zip
+├── diagnostics.bat         diagnostics with a visible console window
+├── iwi2200-ndis620-0.1.2.0.tar.gz
+├── iwi2200-0.1.2-stage0.zip
 └── README-INSTALL.txt
 ```
 
@@ -153,22 +164,32 @@ dist/
 | Registration-disabled build | `IWI2200_NDIS_REGISTER=0` escape hatch |
 | Registers | 172 constants against `docs/reference/iwi/if_iwireg.h` |
 | INF | `inf/inf_lint.py --strict` |
-| Batch helpers | `scripts/bat_lint.py` (3 files) |
+| Batch helpers | `scripts/bat_lint.py` (4 files) |
+| Installer | NSIS setup.exe + native `iwi2200-uninstall.exe` |
 | Packaging | `dist/` + `sha256sums.txt` + archive |
 
 ## Installing on the target machine
 
-1. Copy the contents of `dist/` (or the release zip) onto the machine with the
-   2200BG (the reference machine is an Acer 1640).
-2. Right-click `install.bat` → **Run as administrator**: it enables
-   `TESTSIGNING`, stages `iwi2200.inf` and force-binds it with
-   `iwi2200-bind.exe`. The package is unsigned and replaces the driver that is
-   currently bound to the adapter.
-3. Reboot and run `iwi2200-diag.exe`: `[3a] Driver entry marker` must say
-   `DriverEntry ran: yes`. DebugView is optional (version 4.81 runs on
-   Windows 7; the current 5.x release does not).
+1. Copy `iwi2200-setup-0.1.2.exe` to the machine with the 2200BG (the reference
+   machine is an Acer 1640) and run it. It offers English/Russian UI, enables
+   `TESTSIGNING`, stages `iwi2200.inf`, force-binds it with `iwi2200-bind.exe`,
+   creates Start Menu shortcuts and registers itself in Programs and Features.
+   This package is unsigned and replaces the driver currently bound to the
+   adapter — including a working official Intel driver.
+2. Answer **Install this driver software anyway** when Windows asks about the
+   unsigned driver, then reboot.
+3. Run `iwi2200-diag.exe` or the Start Menu shortcut **Diagnostics**:
+   `[3a] Driver entry marker` must say `DriverEntry ran: yes`. DebugView is
+   optional (version 4.81 runs on Windows 7; the current 5.x release does not).
 
-The same thing manually:
+Silent mode and uninstallation:
+
+```cmd
+iwi2200-setup-0.1.2.exe /S
+"C:\Program Files\iwi2200\uninstall.exe" /S
+```
+
+The script installer (`install.bat`) performs the same steps; the manual commands are:
 
 ```cmd
 bcdedit /set testsigning on
@@ -179,8 +200,9 @@ iwi2200-bind.exe
 > [!WARNING]
 > The build is not signed (the sandbox has no `osslsigncode`). You may also
 > need the F8 "Disable Driver Signature Enforcement" boot entry. Removal is
-> `uninstall.bat` from an elevated prompt; it does not remove the official
-> Intel NETw2v32 package. Stage 0 does not bring Wi-Fi up.
+> the Start Menu entry **Uninstall iwi2200 driver**, `uninstall.exe` or
+> `uninstall.bat`; none of them removes the official Intel NETw2v32 package.
+> Stage 0 does not bring Wi-Fi up.
 
 ## Diagnostics
 
@@ -251,11 +273,12 @@ src/hal/       2200BG register map (iwi(4)), header-only
 src/fw/        firmware loader (Stage 2)
 inf/           iwi2200.inf + inf_lint.py
 tests/         native tests (ASan/UBSan) and the framework
-tools/         iwi2200_diag.c, iwi2200_bind.c, pe_check.py, verify_regs.py,
-               ndis_abi_check.py
-build/         build_and_test.sh, bootstrap_toolchain.sh
+tools/         iwi2200_diag.c, iwi2200_bind.c, iwi2200_uninstall.c,
+               iwi2200_rootdev.c, pe_check.py, verify_regs.py, ndis_abi_check.py
+installer/     iwi2200.nsi (NSIS graphical installer)
+build/         build_and_test.sh, bootstrap_toolchain.sh, bootstrap_nsis.sh
 scripts/       bat_lint.py
-scripts/windows/ install.bat, uninstall.bat, collect-logs.bat
+scripts/windows/ install.bat, uninstall.bat, collect-logs.bat, diagnostics.bat
 docs/          HANDOFF.md, TEST_CHECKLIST.md, OFFICIAL_DRIVER_WIN7.md,
                NDIS_ABI.md, reference/
 ```
@@ -275,7 +298,9 @@ $ ./build/build_and_test.sh
 ==> INF lint
 iwi2200.inf: OK (0 warning(s))
 ==> batch helper lint
-batch lint: 3 file(s) OK
+batch lint: 4 file(s) OK
+==> build Windows installer (NSIS)
+    installer: dist/iwi2200-setup-0.1.2.exe
 BUILD AND TEST OK
 ```
 

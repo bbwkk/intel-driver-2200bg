@@ -7,12 +7,14 @@
 #      and for x64, both with -Wall -Wextra -Werror,
 #   3. compile the "registration disabled" variant as an ABI escape hatch,
 #   4. cross-check src/hal/iwi_regs.h against the vendored iwi(4) sources,
-#   5. lint inf/iwi2200.inf,
-#   6. assemble dist/ (driver, INF, diagnostics, helper scripts, sha256).
+#   5. lint inf/iwi2200.inf and the Windows batch helpers,
+#   6. assemble dist/ (driver, INF, diagnostics, helper tools, NSIS setup.exe,
+#      sha256, tar.gz and zip).
 #
 # Everything runs on a plain Ubuntu/Debian x86_64 host without root; when the
 # host has no compiler the project-local .toolchain from
-# build/bootstrap_toolchain.sh is used instead.
+# build/bootstrap_toolchain.sh is used instead; build/bootstrap_nsis.sh
+# supplies makensis for the graphical installer.
 #
 # Environment overrides:
 #   CC / CROSS_CC_X86 / CROSS_CC_X64   compilers
@@ -25,7 +27,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 DIST="$ROOT/dist"
 TOOLCHAIN="$ROOT/.toolchain"
-VERSION="0.1.1.0"
+VERSION="0.1.2.0"
+PRODUCT_VERSION="${VERSION%.0}"
+
+# Project-local helpers (makensis, ...) win over the system ones.
+[ -d "$TOOLCHAIN/bin" ] && PATH="$TOOLCHAIN/bin:$PATH"
 
 STEP_LOG="$BUILD/steps.log"
 
@@ -243,6 +249,32 @@ python3 "$ROOT/tools/pe_check.py" "$BUILD/tools/iwi2200-bind.exe" \
 info "build/tools/iwi2200-bind.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-bind.exe") bytes)"
 
 # ---------------------------------------------------------------------------
+# 3c. root-enumerated test device helper (for driver bring-up in a VM)
+# ---------------------------------------------------------------------------
+step "user mode root device helper (iwi2200-rootdev.exe)"
+[ -f "$ROOT/tools/iwi2200_rootdev.c" ] || die "tools/iwi2200_rootdev.c is missing"
+"$MINGW32_CC" -std=c11 -Wall -Wextra -Werror -O2 -D_WIN32_WINNT=0x0601 \
+    -c "$ROOT/tools/iwi2200_rootdev.c" -o "$BUILD/tools/iwi2200_rootdev.o"
+"$MINGW32_CC" -o "$BUILD/tools/iwi2200-rootdev.exe" \
+    "$BUILD/tools/iwi2200_rootdev.o" -lsetupapi
+python3 "$ROOT/tools/pe_check.py" "$BUILD/tools/iwi2200-rootdev.exe" \
+    --expect-machine x86 --expect-subsystem windows-console --user-mode
+info "build/tools/iwi2200-rootdev.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-rootdev.exe") bytes)"
+
+# ---------------------------------------------------------------------------
+# 3d. native uninstaller used by the NSIS setup
+# ---------------------------------------------------------------------------
+step "user mode uninstall helper (iwi2200-uninstall.exe)"
+[ -f "$ROOT/tools/iwi2200_uninstall.c" ] || die "tools/iwi2200_uninstall.c is missing"
+"$MINGW32_CC" -std=c11 -Wall -Wextra -Werror -O2 -D_WIN32_WINNT=0x0601 \
+    -c "$ROOT/tools/iwi2200_uninstall.c" -o "$BUILD/tools/iwi2200_uninstall.o"
+"$MINGW32_CC" -o "$BUILD/tools/iwi2200-uninstall.exe" \
+    "$BUILD/tools/iwi2200_uninstall.o"
+python3 "$ROOT/tools/pe_check.py" "$BUILD/tools/iwi2200-uninstall.exe" \
+    --expect-machine x86 --expect-subsystem windows-console --user-mode
+info "build/tools/iwi2200-uninstall.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-uninstall.exe") bytes)"
+
+# ---------------------------------------------------------------------------
 # 4. register map cross-check
 # ---------------------------------------------------------------------------
 step "register map cross-check against iwi(4)"
@@ -279,9 +311,12 @@ if [ -f "$BUILD/tools/iwi2200-diag.exe" ]; then
     cp "$BUILD/tools/iwi2200-diag64.exe" "$DIST/iwi2200-diag64.exe"
 fi
 cp "$BUILD/tools/iwi2200-bind.exe" "$DIST/iwi2200-bind.exe"
+cp "$BUILD/tools/iwi2200-rootdev.exe" "$DIST/iwi2200-rootdev.exe"
+cp "$BUILD/tools/iwi2200-uninstall.exe" "$DIST/iwi2200-uninstall.exe"
 chmod 644 "$DIST/iwi2200.inf" "$DIST/"*.bat
 chmod 755 "$DIST/iwi2200.sys" "$DIST/iwi2200-x64.sys" \
-    "$DIST/iwi2200-bind.exe"
+    "$DIST/iwi2200-bind.exe" "$DIST/iwi2200-rootdev.exe" \
+    "$DIST/iwi2200-uninstall.exe"
 
 cat >"$DIST/README-INSTALL.txt" <<EOF
 iwi2200 NDIS 6.20 Native 802.11 miniport, version $VERSION
@@ -292,12 +327,16 @@ Contents
   iwi2200-x64.sys    x64 build, portability check only - do NOT install it
                      on a 32-bit machine
   iwi2200.inf        NDIS 6.20 installation file (PCI\VEN_8086&DEV_4220)
+  iwi2200-setup-$PRODUCT_VERSION.exe  graphical installer (recommended)
   iwi2200-diag.exe   user mode diagnostics, x86 (run this on Windows 7 x86)
   iwi2200-diag64.exe same tool for x64 Windows
   iwi2200-bind.exe   force-binds iwi2200.inf to PCI\VEN_8086&DEV_4220
-  install.bat        elevated installer: testsigning + pnputil
+  iwi2200-uninstall.exe  native uninstaller used by setup.exe
+  iwi2200-rootdev.exe creates/removes a root-enumerated test device in a VM
+  install.bat        script installer: testsigning + pnputil + bind
   uninstall.bat      removes the driver package and the iwi2200 service
   collect-logs.bat   gathers driver state, BugCheck events and DebugView log
+  diagnostics.bat    runs iwi2200-diag.exe and keeps the window open
 
 Stage 0 (this build)
   The driver registers with NDIS and logs to DebugView, but its hardware
@@ -307,16 +346,31 @@ Stage 0 (this build)
   No MMIO, DMA or firmware code is present, so it cannot blue-screen the
   machine.  DriverEntry also writes Iwi2200DriverEntryRan and
   Iwi2200BuildStage into the service key; iwi2200-diag.exe shows them.
-  The driver is UNSIGNED: install.bat enables test signing, stages the INF
-  and calls iwi2200-bind.exe.  Binding forces this package onto the adapter
-  and replaces any driver already bound to it, including the working
-  Microsoft/Intel NETw2v32 driver.  See docs/TEST_CHECKLIST.md.
+  The driver is UNSIGNED: setup.exe and install.bat enable test signing,
+  stage the INF and call iwi2200-bind.exe.  Binding forces this package onto
+  the adapter and replaces any driver already bound to it, including the
+  working Microsoft/Intel NETw2v32 driver.  See docs/TEST_CHECKLIST.md.
 
   If you need working Wi-Fi now, use the Microsoft-signed Intel 9.1.2.10
   driver (NETw2v32) from the Microsoft Update Catalog instead; see
   docs/OFFICIAL_DRIVER_WIN7.md.  This project is still experimental.
 
-Install on Windows 7 x86
+Install with the graphical installer (recommended)
+  1. Copy iwi2200-setup-$PRODUCT_VERSION.exe to the target machine and run it.
+  2. Read the Stage 0 warning.  Leave "Enable test signing" and
+     "Run the diagnostic tool" checked and click Next.
+     The wizard copies the files to "C:\Program Files\iwi2200", enables test
+     signing, stages the driver (pnputil -a), force-binds it to the 2200BG
+     adapter (iwi2200-bind.exe), registers an entry in "Programs and Features"
+     and creates Start Menu shortcuts.  Answer "Install this driver software
+     anyway" when Windows asks about the unsigned driver.
+  3. Reboot, then inspect the diagnostic window (or Start Menu - iwi2200 -
+     Diagnostics).  "Uninstall" in the same menu removes the package and
+     service; it does not remove the official Intel NETw2v32 package.
+  Silent mode:  iwi2200-setup-$PRODUCT_VERSION.exe /S
+                "C:\Program Files\iwi2200\uninstall.exe" /S
+
+Install on Windows 7 x86 with the scripts
   1. Copy this directory to the laptop (for example C:\iwi2200).
   2. Right click install.bat - "Run as administrator".  It enables test
      signing, stages iwi2200.inf and force-binds it to the adapter.
@@ -326,25 +380,43 @@ Install on Windows 7 x86
   4. Run collect-logs.bat and send the whole log folder to the developer.
 
 Rollback
-  uninstall.bat (or Device Manager -> Roll Back Driver)
+  Start Menu -> iwi2200 -> Uninstall, or uninstall.bat
   bcdedit /set testsigning off
   Then install the official Intel 9.1.2.10 NETw2v32 driver again if needed.
 EOF
 chmod 644 "$DIST/README-INSTALL.txt"
 
+step "build Windows installer (NSIS)"
+if command -v makensis >/dev/null 2>&1; then
+    makensis -V2 -INPUTCHARSET UTF8 -DDIST="$DIST" \
+        -DPRODUCT_VERSION="$PRODUCT_VERSION" -DDRIVER_VERSION="$VERSION" \
+        -DOUTFILE="$DIST/iwi2200-setup-$PRODUCT_VERSION.exe" \
+        "$ROOT/installer/iwi2200.nsi" \
+        || die "NSIS installer build failed"
+    info "installer: dist/iwi2200-setup-$PRODUCT_VERSION.exe ($(stat -c '%s' "$DIST/iwi2200-setup-$PRODUCT_VERSION.exe") bytes)"
+else
+    info "makensis not found - installer skipped (run build/bootstrap_nsis.sh)"
+fi
+
 {
     echo "# sha256 of the package files"
     (cd "$DIST" && sha256sum iwi2200.sys iwi2200-x64.sys iwi2200.inf \
-        iwi2200-diag.exe iwi2200-diag64.exe iwi2200-bind.exe *.bat \
-        README-INSTALL.txt)
+        iwi2200-diag.exe iwi2200-diag64.exe iwi2200-bind.exe \
+        iwi2200-rootdev.exe iwi2200-uninstall.exe *.bat README-INSTALL.txt)
+    if [ -f "$DIST/iwi2200-setup-$PRODUCT_VERSION.exe" ]; then
+        (cd "$DIST" && sha256sum "iwi2200-setup-$PRODUCT_VERSION.exe")
+    fi
 } >"$DIST/sha256sums.txt"
 
 ARCHIVE="$DIST/iwi2200-ndis620-$VERSION.tar.gz"
 PACKAGE_FILES=(iwi2200.sys iwi2200-x64.sys iwi2200.inf install.bat
-    uninstall.bat collect-logs.bat iwi2200-bind.exe README-INSTALL.txt
-    sha256sums.txt)
+    uninstall.bat collect-logs.bat iwi2200-bind.exe iwi2200-rootdev.exe
+    iwi2200-uninstall.exe diagnostics.bat README-INSTALL.txt sha256sums.txt)
 if [ -f "$DIST/iwi2200-diag.exe" ]; then
     PACKAGE_FILES+=(iwi2200-diag.exe iwi2200-diag64.exe)
+fi
+if [ -f "$DIST/iwi2200-setup-$PRODUCT_VERSION.exe" ]; then
+    PACKAGE_FILES+=("iwi2200-setup-$PRODUCT_VERSION.exe")
 fi
 tar -czf "$ARCHIVE" -C "$DIST" "${PACKAGE_FILES[@]}"
 info "archive: dist/$(basename "$ARCHIVE")"
