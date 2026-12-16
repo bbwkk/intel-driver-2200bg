@@ -5,9 +5,10 @@
 
 ## 1. Текущий этап
 
-**Этап 1 (PCI BAR0, сброс чипа, MAC из EEPROM) реализован, но на реальном
-2200BG ещё не проверялся. Этап 0 подтверждён на Acer Aspire 1640
-(Windows 7 SP1 x86) 2026-12-16.**
+**Этап 1 (PCI BAR0, сброс чипа, MAC из EEPROM) реализован. Первый тест на
+реальном Acer Aspire 1640 (Windows 7 SP1 x86) 2026-12-16 выявил ошибку
+`bar-too-small`; она исправлена в 0.2.1, но 0.2.1 на железе ещё не проверена.
+Этап 0 подтверждён на том же ноутбуке.**
 
 Сделано в рамках этапа 0 ранее:
 
@@ -42,11 +43,18 @@
   упаковывает всё в один `iwi2200-report-*.zip`. ZIP пишется своим
   `tools/zipmini.h`; если папка инструмента недоступна для записи, отчёт
   сохраняется на Рабочем столе или в `%TEMP%`;
-* установщик `iwi2200-setup-0.2.0.exe` включает `iwi2200-report.exe` и ярлык
-  «Собрать отчёт»; версия драйвера/INF — `0.2.0.0`;
+* установщик `iwi2200-setup-0.2.1.exe` включает `iwi2200-report.exe` и ярлык
+  «Собрать отчёт»; версия драйвера/INF — `0.2.1.0`;
 * добавлены импорт-библиотеки `hal.def`/`hal64.def`:
   `KeStallExecutionProcessor` берётся из `hal.dll` (как выяснилось в GMA 900);
 * юнит-тесты HAL: 5 новых кейсов, всего 124 проверки.
+* **Исправление после реального теста 0.2.0:** BAR0 2200BG — это 4 КиБ
+  (`0x1000`), а EEPROM-регистры `0x00300040` доступны только через косвенное
+  окно `IWI_CSR_INDIRECT_ADDR`/`IWI_CSR_INDIRECT_DATA`. Версия 0.2.0
+  ошибочно проверяла `Length >= 0x00300044` и обращалась к `0x00300040` как
+  к прямому offset, поэтому на Acer получила `bar-too-small`. В 0.2.1
+  минимум BAR0 — `0x1000`, а `iwi_hw.c` использует indirect-окно; мок-тест
+  теперь тоже моделирует только indirect-доступ.
 
 ## 2. Сборка
 
@@ -91,14 +99,14 @@ NSIS setup.exe и упаковывает `dist/` (tar.gz и zip).
 
 ```text
 unit tests   : 124 assertions, 0 failures (ASan + UBSan)
-driver x86   : PE32 native, 27386 bytes,
+driver x86   : PE32 native, 26904 bytes,
                imports hal.dll + ndis.sys + ntoskrnl.exe
-driver x64   : PE32+ native, 26813 bytes, same module list
+driver x64   : PE32+ native, 26330 bytes, same module list
 registers    : 172 constants verified, 0 mismatch(es)
 INF lint     : OK (inf/inf_lint.py --strict)
 batch lint   : 4 file(s) OK
-installer    : dist/iwi2200-setup-0.2.0.exe (NSIS, x86)
-zip          : dist/iwi2200-0.2.0-stage1.zip
+installer    : dist/iwi2200-setup-0.2.1.exe (NSIS, x86)
+zip          : dist/iwi2200-0.2.1-stage1.zip
 ```
 
 Импорты x86/x64 (проверено чтением таблицы импорта):
@@ -109,7 +117,7 @@ zip          : dist/iwi2200-0.2.0-stage1.zip
 `ZwSetValueKey`, `ZwClose`. У `NdisMMapIoSpace` на x86 декорация `@20`,
 потому что `NDIS_PHYSICAL_ADDRESS` передаётся как 8-байтовое значение.
 
-Публикация: релиз **v0.2.0** (prerelease) с `iwi2200-setup-0.2.0.exe`,
+Публикация: релиз **v0.2.1** (prerelease) с `iwi2200-setup-0.2.1.exe`,
 `iwi2200-report.exe`, zip-пакетом, `.sys`, `.inf`, `iwi2200-diag.exe`,
 `iwi2200-bind.exe`, `iwi2200-rootdev.exe`, `iwi2200-uninstall.exe` и
 `sha256sums.txt`.
@@ -145,6 +153,13 @@ zip          : dist/iwi2200-0.2.0-stage1.zip
    рекомендуется оператору как рабочий вариант и не входит в репозиторий.
 9. **`CatalogFile` не указывается, пока пакет не подписан.** Наличие строки
    без `.cat` ломает проверку подписи; линтер это ловит.
+10. **EEPROM — только через indirect-окно.** BAR0 2200BG имеет длину 4 КиБ;
+    адреса `0x0030xxxx` (включая `IWI_MEM_EEPROM_CTL = 0x00300040`) — это
+    пространство памяти чипа, доступное через `IWI_CSR_INDIRECT_ADDR` и
+    `IWI_CSR_INDIRECT_DATA`, а не прямой offset BAR0. Это подтверждено
+    `iwi(4)` (`MEM_READ_4`/`MEM_WRITE_4`) и первым тестом 0.2.0 на Acer.
+    `IWI_HW_MIN_MMIO_SIZE` равен `0x1000`. Мок-тест намеренно не отвечает на
+    прямой offset EEPROM, поэтому регрессия в indirect-доступе будет поймана.
 
 ## 4. Что известно / ограничения
 
@@ -158,8 +173,15 @@ zip          : dist/iwi2200-0.2.0-stage1.zip
   В `bugchecks.txt` 4 × `0x8E` (12:56, 17:18, 20:34, 21:22) и 2 × `0x7E` от
   15.12 — все **до** установки `iwi2200`, сигнатура `0x8E` совпадает с
   известным BSOD GMA 900 preview.40, к `iwi2200` не относятся.
-* **Этап 1 на реальном 2200BG ещё не проверялся** — ждёт установки
-  `0.2.0` на Acer и отчёта. Ожидается код 10 и `Stage 1 result: ok`.
+* **Этап 1, проверка 0.2.0 на реальном Acer (2026-12-16 23:29):** получен
+  `iwi2200-report-20261216-232935.zip`. Драйвер 0.2.0.0 (`oem8.inf`) на
+  `PCI\VEN_8086&DEV_4220&SUBSYS_27018086&REV_05` загрузился: `DriverEntry ran:
+  yes`, `NDIS registered: yes`, `Build stage stage1-eeprom`, служба
+  `RUNNING`, устройство — код 10. Но `[3b]` показал
+  **`Stage 1 result: bar-too-small`, `Iwi2200Bar0Length = 0x1000`**. Причина —
+  ошибка в 0.2.0 (ожидался BAR0 >= `0x00300044` и использовался прямой
+  offset EEPROM); исправлено в 0.2.1 (indirect-окно). **0.2.1 на реальном
+  ноутбуке ещё не проверялась.**
 * **Windows 7 VM, проверка 0.2.0 (2026-12-16 20:20–20:21):**
   * `iwi2200-setup-0.2.0.exe /S` установил файлы в `C:\Program Files\iwi2200`;
     в свежей VM без карты 2200BG привязка ожидаемо не удалась (MSG_BIND_FAILED),
@@ -180,7 +202,7 @@ zip          : dist/iwi2200-0.2.0-stage1.zip
   * `/S` подавляет страницы мастера, но Windows всё равно показывает запрос
     подтверждения неподписанного драйвера, а неудачная привязка открывает
     MessageBox — полностью «безголовым» silent-режим не является.
-* Деинсталлятор `iwi2200-setup-0.2.0.exe` на реальной машине ещё не
+* Деинсталлятор `iwi2200-setup-0.2.1.exe` на реальной машине ещё не
   проверялся (в VM его тоже стоит прогнать отдельно).
 * `iwi2200` этапа 1 **не поднимает Wi-Fi**. При установке он заменяет
   официальный `NETw2v32`; для возврата Wi-Fi нужен официальный Intel 9.1.2.10.
@@ -190,7 +212,7 @@ zip          : dist/iwi2200-0.2.0-stage1.zip
 
 ## 5. Следующий конкретный шаг
 
-1. Установить `iwi2200-setup-0.2.0.exe` на Acer Aspire 1640 (Windows 7 x86),
+1. Установить `iwi2200-setup-0.2.1.exe` на Acer Aspire 1640 (Windows 7 x86),
    перезагрузиться, запустить `iwi2200-diag.exe`.
 2. Проверить `[3a]`: `Build stage = stage1-eeprom`, `DriverEntry ran: yes`;
    `[3b]`: `Stage 1 result = ok` и реальный MAC (сверить с наклейкой/прежним

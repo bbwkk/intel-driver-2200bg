@@ -31,9 +31,24 @@ static void hw_delay(const iwi_hw *hw, uint32_t microseconds)
     }
 }
 
+/* iwi(4) MEM_READ_4/MEM_WRITE_4: the CSR window is only 4 KiB, so the chip's
+ * 0x0030xxxx memory space is accessed through the indirect address/data
+ * registers in BAR0. */
+static uint32_t mem_read32(const iwi_hw *hw, uint32_t address)
+{
+    reg_write(hw, IWI_CSR_INDIRECT_ADDR, address);
+    return reg_read(hw, IWI_CSR_INDIRECT_DATA);
+}
+
+static void mem_write32(const iwi_hw *hw, uint32_t address, uint32_t value)
+{
+    reg_write(hw, IWI_CSR_INDIRECT_ADDR, address);
+    reg_write(hw, IWI_CSR_INDIRECT_DATA, value);
+}
+
 static void eeprom_ctl(const iwi_hw *hw, uint32_t value)
 {
-    reg_write(hw, IWI_MEM_EEPROM_CTL, value);
+    mem_write32(hw, IWI_MEM_EEPROM_CTL, value);
     hw_delay(hw, IWI_EEPROM_DELAY);
 }
 
@@ -149,7 +164,7 @@ int iwi_hw_read_prom_word(iwi_hw *hw, uint8_t address, uint16_t *value)
     for (n = 15; n >= 0; n--) {
         eeprom_ctl(hw, IWI_EEPROM_S | IWI_EEPROM_C);
         eeprom_ctl(hw, IWI_EEPROM_S);
-        tmp = reg_read(hw, IWI_MEM_EEPROM_CTL);
+        tmp = mem_read32(hw, IWI_MEM_EEPROM_CTL);
         result |= (uint16_t)(((tmp & IWI_EEPROM_Q) >> IWI_EEPROM_SHIFT_Q)
                              << n);
     }

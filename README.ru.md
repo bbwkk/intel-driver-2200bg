@@ -78,8 +78,10 @@ FullMAC-адаптера поколения Centrino. Верхний слой �
 - **Сброс BAR0 и чтение MAC из EEPROM только на чтение** — `src/hal/iwi_hw.c`
   повторяет `iwi_reset()`/`iwi_read_prom_word()` из `iwi(4)`: остановка bus
   master, инициализация часов, soft-reset, очистка окна памяти NIC и
-  побитовое чтение трёх слов MAC из EEPROM. Мок-регистры и EEPROM проверяют
-  последовательность под ASan/UBSan (`tests/test_iwi_hw.c`).
+  побитовое чтение трёх слов MAC из EEPROM через косвенное окно
+  `IWI_CSR_INDIRECT_ADDR/DATA` 4-килобайтного BAR0 (`0x00300040` — не прямой
+  offset BAR0). Мок-регистры и EEPROM проверяют последовательность под
+  ASan/UBSan (`tests/test_iwi_hw.c`).
 - **Установка неподписанного пакета, которая действительно привязывает
   драйвер** — `iwi2200-bind.exe` вызывает
   `UpdateDriverForPlugAndPlayDevicesW(..., INSTALLFLAG_FORCE)` (тот же API,
@@ -139,8 +141,8 @@ sudo apt-get install build-essential gcc-mingw-w64-i686 \
 ```
 
 Готовая сборка этапа 1 лежит в
-[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.2.0)
-(`iwi2200-setup-0.2.0.exe` и `iwi2200-0.2.0-stage1.zip`).
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.2.1)
+(`iwi2200-setup-0.2.1.exe` и `iwi2200-0.2.1-stage1.zip`).
 
 Скрипт прогоняет тесты, кросс-компилирует драйвер под x86 и x64, проверяет PE
 (подсистема, машина, импорты), собирает вариант с отключённой регистрацией,
@@ -151,7 +153,7 @@ dist/
 ├── iwi2200.sys             NDIS 6.20 miniport, Windows 7 x86
 ├── iwi2200-x64.sys         x64 сборка (проверка переносимости)
 ├── iwi2200.inf             установка, PCI\VEN_8086&DEV_4220
-├── iwi2200-setup-0.2.0.exe графический установщик (NSIS)
+├── iwi2200-setup-0.2.1.exe графический установщик (NSIS)
 ├── iwi2200-diag.exe        диагностика на целевой машине
 ├── iwi2200-bind.exe        принудительная привязка INF к адаптеру 2200BG
 ├── iwi2200-uninstall.exe   нативный деинсталлятор для setup.exe
@@ -161,8 +163,8 @@ dist/
 ├── uninstall.bat           удаление
 ├── collect-logs.bat        сбор логов, BugCheck и DebugView
 ├── diagnostics.bat         диагностика с видимым окном консоли
-├── iwi2200-ndis620-0.2.0.0.tar.gz
-├── iwi2200-0.2.0-stage1.zip
+├── iwi2200-ndis620-0.2.1.0.tar.gz
+├── iwi2200-0.2.1-stage1.zip
 └── README-INSTALL.txt
 ```
 
@@ -183,7 +185,7 @@ dist/
 
 ## Установка на целевую машину
 
-1. Скопировать `iwi2200-setup-0.2.0.exe` на машину с 2200BG (эталон — Acer
+1. Скопировать `iwi2200-setup-0.2.1.exe` на машину с 2200BG (эталон — Acer
    1640) и запустить. Установщик предлагает английский/русский интерфейс,
    включает `TESTSIGNING`, добавляет `iwi2200.inf` в хранилище и
    принудительно привязывает его через `iwi2200-bind.exe`, создаёт ярлыки в
@@ -201,7 +203,7 @@ dist/
 Тихая установка и удаление:
 
 ```cmd
-iwi2200-setup-0.2.0.exe /S
+iwi2200-setup-0.2.1.exe /S
 "C:\Program Files\iwi2200\uninstall.exe" /S
 ```
 
@@ -328,7 +330,7 @@ iwi2200.inf: OK (0 warning(s))
 ==> batch helper lint
 batch lint: 4 file(s) OK
 ==> build Windows installer (NSIS)
-    installer: dist/iwi2200-setup-0.2.0.exe
+    installer: dist/iwi2200-setup-0.2.1.exe
 BUILD AND TEST OK
 ```
 

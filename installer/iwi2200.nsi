@@ -1,8 +1,8 @@
 ; iwi2200 NDIS 6.20 driver installer (NSIS 3, Unicode).
 ;
 ; Build (Linux, cross compiled):
-;   makensis -INPUTCHARSET UTF8 -DDIST=/abs/dist -DPRODUCT_VERSION=0.2.0 \
-;            -DDRIVER_VERSION=0.2.0.0 -DOUTFILE=dist/iwi2200-setup-0.2.0.exe \
+;   makensis -INPUTCHARSET UTF8 -DDIST=/abs/dist -DPRODUCT_VERSION=0.2.1 \
+;            -DDRIVER_VERSION=0.2.1.0 -DOUTFILE=dist/iwi2200-setup-0.2.1.exe \
 ;            installer/iwi2200.nsi
 ;
 ; The installer mirrors the gma900 graphical installer:

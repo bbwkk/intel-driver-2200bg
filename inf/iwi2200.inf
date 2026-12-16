@@ -61,7 +61,7 @@ Signature   = "$Windows NT$"
 Class       = Net
 ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
 Provider    = %ProviderStr%
-DriverVer   = 12/16/2026,0.2.0.0
+DriverVer   = 12/16/2026,0.2.1.0
 ; CatalogFile is intentionally absent while dist/ ships an unsigned build:
 ; naming a .cat that is not in the package makes Windows fail the signature
 ; check instead of offering the "install anyway" path.  Restore

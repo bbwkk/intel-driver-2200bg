@@ -78,8 +78,10 @@ cannot drift apart.
 - **Read-only BAR0 reset and EEPROM MAC read** — `src/hal/iwi_hw.c` follows
   `iwi_reset()`/`iwi_read_prom_word()` from `iwi(4)`: stop the bus master,
   initialise the clock, soft-reset the chip, clear the NIC memory window and
-  bit-bang the three EEPROM MAC words. A mock register/EEPROM model checks the
-  sequence under ASan/UBSan (`tests/test_iwi_hw.c`).
+  bit-bang the three EEPROM MAC words through the 4 KiB BAR0's indirect
+  address/data window (`0x00300040` is *not* a direct BAR0 offset). A mock
+  register/EEPROM model checks the sequence under ASan/UBSan
+  (`tests/test_iwi_hw.c`).
 - **Unsigned install path that actually binds** — `iwi2200-bind.exe` calls
   `UpdateDriverForPlugAndPlayDevicesW(..., INSTALLFLAG_FORCE)` (the same API
   as `devcon update`), so an unsigned package is not outranked by an existing
@@ -138,8 +140,8 @@ sudo apt-get install build-essential gcc-mingw-w64-i686 \
 ```
 
 The Stage 1 build is published in
-[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.2.0)
-(`iwi2200-setup-0.2.0.exe` and `iwi2200-0.2.0-stage1.zip`).
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.2.1)
+(`iwi2200-setup-0.2.1.exe` and `iwi2200-0.2.1-stage1.zip`).
 
 The script runs the tests, cross compiles the driver for x86 and x64, checks
 the PE image (subsystem, machine, imports), builds the registration-disabled
@@ -150,7 +152,7 @@ dist/
 ├── iwi2200.sys             NDIS 6.20 miniport, Windows 7 x86
 ├── iwi2200-x64.sys         x64 build (portability check)
 ├── iwi2200.inf             installer, PCI\VEN_8086&DEV_4220
-├── iwi2200-setup-0.2.0.exe graphical installer (NSIS)
+├── iwi2200-setup-0.2.1.exe graphical installer (NSIS)
 ├── iwi2200-diag.exe        diagnostics for the target machine
 ├── iwi2200-bind.exe        force-binds the INF to the 2200BG adapter
 ├── iwi2200-uninstall.exe   native uninstaller used by setup.exe
@@ -160,8 +162,8 @@ dist/
 ├── uninstall.bat           removal
 ├── collect-logs.bat        BugCheck + DebugView log collection
 ├── diagnostics.bat         diagnostics with a visible console window
-├── iwi2200-ndis620-0.2.0.0.tar.gz
-├── iwi2200-0.2.0-stage1.zip
+├── iwi2200-ndis620-0.2.1.0.tar.gz
+├── iwi2200-0.2.1-stage1.zip
 └── README-INSTALL.txt
 ```
 
@@ -182,7 +184,7 @@ dist/
 
 ## Installing on the target machine
 
-1. Copy `iwi2200-setup-0.2.0.exe` to the machine with the 2200BG (the reference
+1. Copy `iwi2200-setup-0.2.1.exe` to the machine with the 2200BG (the reference
    machine is an Acer 1640) and run it. It offers English/Russian UI, enables
    `TESTSIGNING`, stages `iwi2200.inf`, force-binds it with `iwi2200-bind.exe`,
    creates Start Menu shortcuts and registers itself in Programs and Features.
@@ -199,7 +201,7 @@ dist/
 Silent mode and uninstallation:
 
 ```cmd
-iwi2200-setup-0.2.0.exe /S
+iwi2200-setup-0.2.1.exe /S
 "C:\Program Files\iwi2200\uninstall.exe" /S
 ```
 
@@ -326,7 +328,7 @@ iwi2200.inf: OK (0 warning(s))
 ==> batch helper lint
 batch lint: 4 file(s) OK
 ==> build Windows installer (NSIS)
-    installer: dist/iwi2200-setup-0.2.0.exe
+    installer: dist/iwi2200-setup-0.2.1.exe
 BUILD AND TEST OK
 ```
 

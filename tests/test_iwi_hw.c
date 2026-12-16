@@ -39,6 +39,8 @@ struct mock_iwi {
 
     uint32_t eeprom_ctl;
     uint32_t eeprom_q;
+    uint32_t indirect_addr;
+    uint32_t indirect_data;
     uint16_t prom[256];
     uint16_t eeprom_word;
     uint8_t eeprom_address;
@@ -135,9 +137,14 @@ static uint32_t mock_read32(void *context, uint32_t offset)
         return m->autoinc_addr;
     case IWI_CSR_AUTOINC_DATA:
         return m->autoinc_data;
-    case IWI_MEM_EEPROM_CTL:
-        return (m->eeprom_ctl & ~IWI_EEPROM_Q) |
-               (m->eeprom_q != 0 ? IWI_EEPROM_Q : 0);
+    case IWI_CSR_INDIRECT_ADDR:
+        return m->indirect_addr;
+    case IWI_CSR_INDIRECT_DATA:
+        if (m->indirect_addr == IWI_MEM_EEPROM_CTL) {
+            return (m->eeprom_ctl & ~IWI_EEPROM_Q) |
+                   (m->eeprom_q != 0 ? IWI_EEPROM_Q : 0);
+        }
+        return m->indirect_data;
     default:
         return 0;
     }
@@ -174,8 +181,14 @@ static void mock_write32(void *context, uint32_t offset, uint32_t value)
         m->autoinc_data = value;
         m->autoinc_writes++;
         break;
-    case IWI_MEM_EEPROM_CTL:
-        eeprom_write(m, value);
+    case IWI_CSR_INDIRECT_ADDR:
+        m->indirect_addr = value;
+        break;
+    case IWI_CSR_INDIRECT_DATA:
+        m->indirect_data = value;
+        if (m->indirect_addr == IWI_MEM_EEPROM_CTL) {
+            eeprom_write(m, value);
+        }
         break;
     default:
         break;

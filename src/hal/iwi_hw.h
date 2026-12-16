@@ -11,8 +11,9 @@
 
 #include <stdint.h>
 
-/* Lowest BAR0 length that contains the EEPROM window at 0x00300040. */
-#define IWI_HW_MIN_MMIO_SIZE 0x00300044u
+/* BAR0 is the 4 KiB CSR window.  The EEPROM registers at 0x00300040 are
+ * reached through IWI_CSR_INDIRECT_ADDR/DATA, not by direct BAR0 offsets. */
+#define IWI_HW_MIN_MMIO_SIZE 0x00001000u
 
 #define IWI_HW_OK                0
 #define IWI_HW_ERR_INVALID      -1

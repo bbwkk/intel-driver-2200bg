@@ -27,7 +27,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 DIST="$ROOT/dist"
 TOOLCHAIN="$ROOT/.toolchain"
-VERSION="0.2.0.0"
+VERSION="0.2.1.0"
 PRODUCT_VERSION="${VERSION%.0}"
 
 # Project-local helpers (makensis, ...) win over the system ones.
