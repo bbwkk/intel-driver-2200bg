@@ -40,6 +40,18 @@ if [ "$have_native" = "1" ] && [ "$have_mingw" = "1" ]; then
     exit 0
 fi
 
+# A previous run may already have populated .toolchain.  Re-extracting 58
+# packages (~1 GB) on every invocation is slow and memory-hungry, so trust
+# the generated wrappers when they are all present and executable.
+if [ -x "$TOOLCHAIN/bin/gcc" ] &&
+   [ -x "$TOOLCHAIN/bin/i686-w64-mingw32-gcc" ] &&
+   [ -x "$TOOLCHAIN/bin/x86_64-w64-mingw32-gcc" ] &&
+   [ -x "$TOOLCHAIN/bin/dlltool32" ] &&
+   [ -x "$TOOLCHAIN/bin/dlltool64" ]; then
+    log "project-local toolchain already present in .toolchain - nothing to do"
+    exit 0
+fi
+
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required"
 
@@ -48,9 +60,31 @@ mkdir -p "$TOOLCHAIN/debs" "$TOOLCHAIN/sysroot" "$TOOLCHAIN/bin"
 INDEX="$TOOLCHAIN/debs/Packages.xz"
 if [ ! -s "$INDEX" ]; then
     log "downloading package index ($SUITE/$ARCH)"
-    curl -fsSL -o "$INDEX" \
-        "$MIRROR/dists/$SUITE/main/binary-$ARCH/Packages.xz" ||
-        die "could not download $MIRROR/dists/$SUITE/main/binary-$ARCH/Packages.xz"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL -o "$INDEX" \
+            "$MIRROR/dists/$SUITE/main/binary-$ARCH/Packages.xz" ||
+            die "could not download $MIRROR/dists/$SUITE/main/binary-$ARCH/Packages.xz"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$INDEX" \
+            "$MIRROR/dists/$SUITE/main/binary-$ARCH/Packages.xz" ||
+            die "could not download $MIRROR/dists/$SUITE/main/binary-$ARCH/Packages.xz"
+    else
+        # Some minimal CI images have neither curl nor wget, but do have
+        # python3 (which the rest of this script already requires).
+        INDEX="$INDEX" URL="$MIRROR/dists/$SUITE/main/binary-$ARCH/Packages.xz" \
+            python3 - <<'PYEOF' || die "could not download package index"
+import os, urllib.request
+url = os.environ["URL"]
+out = os.environ["INDEX"]
+with urllib.request.urlopen(url, timeout=180) as response:
+    with open(out, "wb") as handle:
+        while True:
+            block = response.read(1 << 20)
+            if not block:
+                break
+            handle.write(block)
+PYEOF
+    fi
 fi
 
 log "resolving and extracting gcc + MinGW-w64 packages"
@@ -149,12 +183,25 @@ write_wrapper() { # write_wrapper <name> <executable> <extra args...>
     chmod +x "$TOOLCHAIN/bin/$name"
 }
 
+write_dlltool_wrapper() { # write_dlltool_wrapper <name> <executable>
+    local name="$1"
+    local exe="$2"
+    {
+        echo '#!/bin/sh'
+        echo "R=\"$SYSROOT\""
+        echo 'export LD_LIBRARY_PATH="$R/usr/lib/x86_64-linux-gnu:$R/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
+        printf 'exec "$R/usr/bin/%s" "$@"\n' "$exe"
+    } >"$TOOLCHAIN/bin/$name"
+    chmod +x "$TOOLCHAIN/bin/$name"
+}
+
 log "generating compiler wrappers in .toolchain/bin"
 write_wrapper gcc gcc-12 -B"$GCC_LIB_DIR" -B"$SYSROOT/usr/bin"
 write_wrapper i686-w64-mingw32-gcc i686-w64-mingw32-gcc-12-win32
 write_wrapper x86_64-w64-mingw32-gcc x86_64-w64-mingw32-gcc-12-win32
-write_wrapper dlltool32 i686-w64-mingw32-dlltool
-write_wrapper dlltool64 x86_64-w64-mingw32-dlltool
+# dlltool is a binutils tool and does not understand --sysroot.
+write_dlltool_wrapper dlltool32 i686-w64-mingw32-dlltool
+write_dlltool_wrapper dlltool64 x86_64-w64-mingw32-dlltool
 
 log "done"
 echo

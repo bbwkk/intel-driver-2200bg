@@ -17,7 +17,8 @@ for %%F in ("%SystemRoot%\inf\oem*.inf") do (
   findstr /i /c:"iwi2200.sys" "%%~fF" >nul 2>&1
   if not errorlevel 1 (
     echo deleting package %%~nxF
-    pnputil -d "%%~nxF" -f
+    rem Windows 7 pnputil requires -f BEFORE the action.
+    pnputil -f -d "%%~nxF"
     set FOUND=1
   )
 )
@@ -32,7 +33,9 @@ if not errorlevel 1 (
 )
 
 echo.
-echo Done. Reboot to let Windows pick a driver for the adapter again.
+echo Done. Reboot, then install the official Intel driver if you need Wi-Fi.
 echo To turn test signing off again:  bcdedit /set testsigning off
+echo.
+echo This script does NOT remove the official NETw2v32 Intel driver.
 pause
 exit /b 0

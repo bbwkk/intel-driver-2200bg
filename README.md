@@ -24,6 +24,13 @@ driver is cross compiled with MinGW-w64 for x86 and x64.
 > The reference machine for real-hardware testing is an Acer Aspire 1640
 > running Windows 7 x86; the project itself is not tied to that laptop.
 
+> [!CAUTION]
+> **Need working Wi-Fi right now?** Use the Microsoft-signed Intel 9.1.2.10
+> driver (`NETw2v32`) from the Microsoft Update Catalog — instructions and
+> hashes are in [docs/OFFICIAL_DRIVER_WIN7.md](docs/OFFICIAL_DRIVER_WIN7.md).
+> This repository is still Stage 0, does not bring Wi-Fi up, and its installer
+> force-replaces the driver on the adapter (including the working Intel one).
+
 > [!IMPORTANT]
 > This is **Stage 0**: the NDIS 6.20 skeleton, INF, build, tests and register
 > map. The driver registers with NDIS and logs to `DbgView`, but it
@@ -61,6 +68,16 @@ cannot drift apart.
 - **Logging fit for remote debugging** — `[IWI2200]` prefix,
   `DbgPrintEx(DPFLTR_IHVNETWORK_ID, ...)`, a ring of the last 32 lines and a
   history dump on halt/reset.
+- **Proof of load without DebugView** — `DriverEntry` writes
+  `Iwi2200DriverEntryRan`, `Iwi2200BuildStage` and the NDIS registration
+  status into the service key; `iwi2200-diag.exe` prints them in
+  `[3a] Driver entry marker`. This matters because DebugView 5.x does not run
+  on Windows 7 (use DebugView 4.81, or rely on the registry marker).
+- **Unsigned install path that actually binds** — `iwi2200-bind.exe` calls
+  `UpdateDriverForPlugAndPlayDevicesW(..., INSTALLFLAG_FORCE)` (the same API
+  as `devcon update`), so an unsigned package is not outranked by an existing
+  signed driver. `scripts/bat_lint.py` guards the `.bat` helpers against the
+  cmd.exe parenthesis/redirection traps found in the GMA 900 project.
 - **No libc in the driver** — its own formatter, `memset/memcpy/memmove`, PE
   native subsystem, `-Wall -Wextra -Werror` on both architectures.
 - **Reproducible rootless toolchain** — `build/bootstrap_toolchain.sh`
@@ -103,8 +120,8 @@ sudo apt-get install build-essential gcc-mingw-w64-i686 \
 ```
 
 The stage 0 build is published in
-[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0)
-(`iwi2200-0.1.0-stage0.zip`).
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.1)
+(`iwi2200-0.1.1-stage0.zip`).
 
 The script runs the tests, cross compiles the driver for x86 and x64, checks
 the PE image (subsystem, machine, imports), builds the registration-disabled
@@ -116,10 +133,12 @@ dist/
 ├── iwi2200-x64.sys         x64 build (portability check)
 ├── iwi2200.inf             installer, PCI\VEN_8086&DEV_4220
 ├── iwi2200-diag.exe        diagnostics for the target machine
+├── iwi2200-bind.exe        force-binds the INF to the 2200BG adapter
 ├── install.bat             elevated install
 ├── uninstall.bat           removal
 ├── collect-logs.bat        BugCheck + DebugView log collection
-├── iwi2200-ndis620-0.1.0.0.tar.gz
+├── iwi2200-ndis620-0.1.1.0.tar.gz
+├── iwi2200-0.1.1-stage0.zip
 └── README-INSTALL.txt
 ```
 
@@ -134,6 +153,7 @@ dist/
 | Registration-disabled build | `IWI2200_NDIS_REGISTER=0` escape hatch |
 | Registers | 172 constants against `docs/reference/iwi/if_iwireg.h` |
 | INF | `inf/inf_lint.py --strict` |
+| Batch helpers | `scripts/bat_lint.py` (3 files) |
 | Packaging | `dist/` + `sha256sums.txt` + archive |
 
 ## Installing on the target machine
@@ -141,31 +161,38 @@ dist/
 1. Copy the contents of `dist/` (or the release zip) onto the machine with the
    2200BG (the reference machine is an Acer 1640).
 2. Right-click `install.bat` → **Run as administrator**: it enables
-   `TESTSIGNING` and runs `pnputil -i -a iwi2200.inf`.
-3. Reboot, start `dbgview.exe` (Capture Kernel + Verbose) and let the device
-   start.
+   `TESTSIGNING`, stages `iwi2200.inf` and force-binds it with
+   `iwi2200-bind.exe`. The package is unsigned and replaces the driver that is
+   currently bound to the adapter.
+3. Reboot and run `iwi2200-diag.exe`: `[3a] Driver entry marker` must say
+   `DriverEntry ran: yes`. DebugView is optional (version 4.81 runs on
+   Windows 7; the current 5.x release does not).
 
 The same thing manually:
 
 ```cmd
 bcdedit /set testsigning on
-pnputil -i -a iwi2200.inf
+pnputil -a iwi2200.inf
+iwi2200-bind.exe
 ```
 
 > [!WARNING]
 > The build is not signed (the sandbox has no `osslsigncode`). You may also
 > need the F8 "Disable Driver Signature Enforcement" boot entry. Removal is
-> `uninstall.bat` from an elevated prompt.
+> `uninstall.bat` from an elevated prompt; it does not remove the official
+> Intel NETw2v32 package. Stage 0 does not bring Wi-Fi up.
 
 ## Diagnostics
 
 - `iwi2200-diag.exe` — the `VEN_8086&DEV_4220` adapter, its bound driver and
   version, the device problem code, the `iwi2200` service state and the
-  `iwi2200.sys` file.
+  `iwi2200.sys` file; `[3a] Driver entry marker` proves that the kernel loaded
+  the image and ran `DriverEntry`.
 - `collect-logs.bat` — writes `systeminfo`, `bcdedit`, BugCheck events
   (Event ID 1001), `pnputil`, `driverquery`, the service configuration and the
-  diagnostics output into a timestamped folder; with `dbgview.exe` next to it,
-  it also captures the `DbgPrint` log.
+  diagnostics output into a timestamped folder, plus `sc start iwi2200` and
+  `setupapi.dev.log`; with a compatible `dbgview.exe` (4.81) next to it, it
+  also captures the `DbgPrint` log. It works from a read-only USB stick.
 - Collected logs go to [logs/](logs/README.txt): a regression test is written
   from them before any fix.
 
@@ -224,10 +251,13 @@ src/hal/       2200BG register map (iwi(4)), header-only
 src/fw/        firmware loader (Stage 2)
 inf/           iwi2200.inf + inf_lint.py
 tests/         native tests (ASan/UBSan) and the framework
-tools/         iwi2200_diag.c, pe_check.py, verify_regs.py, ndis_abi_check.py
+tools/         iwi2200_diag.c, iwi2200_bind.c, pe_check.py, verify_regs.py,
+               ndis_abi_check.py
 build/         build_and_test.sh, bootstrap_toolchain.sh
+scripts/       bat_lint.py
 scripts/windows/ install.bat, uninstall.bat, collect-logs.bat
-docs/          HANDOFF.md, TEST_CHECKLIST.md, NDIS_ABI.md, reference/
+docs/          HANDOFF.md, TEST_CHECKLIST.md, OFFICIAL_DRIVER_WIN7.md,
+               NDIS_ABI.md, reference/
 ```
 
 ## Tests
@@ -244,6 +274,8 @@ $ ./build/build_and_test.sh
     172 constants verified, 0 mismatch(es)
 ==> INF lint
 iwi2200.inf: OK (0 warning(s))
+==> batch helper lint
+batch lint: 3 file(s) OK
 BUILD AND TEST OK
 ```
 
@@ -254,6 +286,9 @@ The project documentation in `docs/` is written in Russian; the README and the r
 - [docs/HANDOFF.md](docs/HANDOFF.md) — status, decisions, limitations, next step.
 - [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md) — what to verify on the
   Aspire 1640 and which logs to send back.
+- [docs/OFFICIAL_DRIVER_WIN7.md](docs/OFFICIAL_DRIVER_WIN7.md) — the working
+  Microsoft-signed Intel 9.1.2.10 driver for Windows 7 x86, with hashes and
+  installation steps.
 - [docs/NDIS_ABI.md](docs/NDIS_ABI.md) — what was checked against the WDK and how.
 - [docs/reference/NOTES.md](docs/reference/NOTES.md) — provenance and sha256 of
   the `iwi(4)` reference excerpts.
@@ -264,7 +299,10 @@ The project documentation in `docs/` is written in Russian; the README and the r
 - OID requests answer `NDIS_STATUS_NOT_SUPPORTED`; `WlanSvc` will not see an adapter.
 - The NDIS ABI is verified against the headers but not by loading on Windows —
   the first laptop test checks exactly that ([docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md), §2).
-- `iwi2200.inf` expects `testsigning`; no signature was produced on Linux.
+- `iwi2200.inf` expects `testsigning`; no signature was produced on Linux, and
+  the INF deliberately carries no `CatalogFile` line while unsigned.
+- Installing this package replaces an existing working driver (for example the
+  official Intel 9.1.2.10 `NETw2v32`) on the adapter.
 
 The project is distributed under the MIT licence — see [LICENSE](LICENSE).
 The register map `src/hal/iwi_regs.h` and the reference excerpts in

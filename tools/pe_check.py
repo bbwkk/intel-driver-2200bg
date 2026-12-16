@@ -160,7 +160,7 @@ def main(argv: list[str]) -> int:
         allowed = {
             "kernel32.dll", "advapi32.dll", "setupapi.dll", "user32.dll",
             "version.dll", "msvcrt.dll", "ntdll.dll", "cfgmgr32.dll",
-            "ole32.dll", "shell32.dll", "powrprof.dll",
+            "ole32.dll", "shell32.dll", "powrprof.dll", "newdev.dll",
         }
     else:
         allowed = {"ndis.sys", "ntoskrnl.exe", "hal.dll"}

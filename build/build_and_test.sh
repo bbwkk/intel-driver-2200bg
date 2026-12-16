@@ -25,7 +25,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 DIST="$ROOT/dist"
 TOOLCHAIN="$ROOT/.toolchain"
-VERSION="0.1.0.0"
+VERSION="0.1.1.0"
 
 STEP_LOG="$BUILD/steps.log"
 
@@ -230,6 +230,19 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 3b. force-bind helper (newdev API, the same call devcon update makes)
+# ---------------------------------------------------------------------------
+step "user mode bind helper (iwi2200-bind.exe)"
+[ -f "$ROOT/tools/iwi2200_bind.c" ] || die "tools/iwi2200_bind.c is missing"
+"$MINGW32_CC" -std=c11 -Wall -Wextra -Werror -O2 -D_WIN32_WINNT=0x0601 \
+    -c "$ROOT/tools/iwi2200_bind.c" -o "$BUILD/tools/iwi2200_bind.o"
+"$MINGW32_CC" -o "$BUILD/tools/iwi2200-bind.exe" \
+    "$BUILD/tools/iwi2200_bind.o" -lnewdev
+python3 "$ROOT/tools/pe_check.py" "$BUILD/tools/iwi2200-bind.exe" \
+    --expect-machine x86 --expect-subsystem windows-console --user-mode
+info "build/tools/iwi2200-bind.exe ($(stat -c '%s' "$BUILD/tools/iwi2200-bind.exe") bytes)"
+
+# ---------------------------------------------------------------------------
 # 4. register map cross-check
 # ---------------------------------------------------------------------------
 step "register map cross-check against iwi(4)"
@@ -246,6 +259,12 @@ if ! python3 "$ROOT/inf/inf_lint.py" "${LINT_ARGS[@]}"; then
 fi
 
 # ---------------------------------------------------------------------------
+# 5b. Windows batch helper lint (cmd.exe parsing traps)
+# ---------------------------------------------------------------------------
+step "batch helper lint"
+python3 "$ROOT/scripts/bat_lint.py" || die "batch helper lint failed"
+
+# ---------------------------------------------------------------------------
 # 6. package dist/
 # ---------------------------------------------------------------------------
 step "package dist/"
@@ -259,8 +278,10 @@ if [ -f "$BUILD/tools/iwi2200-diag.exe" ]; then
     cp "$BUILD/tools/iwi2200-diag.exe" "$DIST/iwi2200-diag.exe"
     cp "$BUILD/tools/iwi2200-diag64.exe" "$DIST/iwi2200-diag64.exe"
 fi
+cp "$BUILD/tools/iwi2200-bind.exe" "$DIST/iwi2200-bind.exe"
 chmod 644 "$DIST/iwi2200.inf" "$DIST/"*.bat
-chmod 755 "$DIST/iwi2200.sys" "$DIST/iwi2200-x64.sys"
+chmod 755 "$DIST/iwi2200.sys" "$DIST/iwi2200-x64.sys" \
+    "$DIST/iwi2200-bind.exe"
 
 cat >"$DIST/README-INSTALL.txt" <<EOF
 iwi2200 NDIS 6.20 Native 802.11 miniport, version $VERSION
@@ -273,6 +294,7 @@ Contents
   iwi2200.inf        NDIS 6.20 installation file (PCI\VEN_8086&DEV_4220)
   iwi2200-diag.exe   user mode diagnostics, x86 (run this on Windows 7 x86)
   iwi2200-diag64.exe same tool for x64 Windows
+  iwi2200-bind.exe   force-binds iwi2200.inf to PCI\VEN_8086&DEV_4220
   install.bat        elevated installer: testsigning + pnputil
   uninstall.bat      removes the driver package and the iwi2200 service
   collect-logs.bat   gathers driver state, BugCheck events and DebugView log
@@ -283,36 +305,72 @@ Stage 0 (this build)
   NDIS_STATUS_NOT_SUPPORTED and the adapter stays down.  Device Manager will
   show "This device cannot start (Code 10)" - expected for milestone 0.
   No MMIO, DMA or firmware code is present, so it cannot blue-screen the
-  machine.  See docs/TEST_CHECKLIST.md for the exact log lines to capture.
+  machine.  DriverEntry also writes Iwi2200DriverEntryRan and
+  Iwi2200BuildStage into the service key; iwi2200-diag.exe shows them.
+  The driver is UNSIGNED: install.bat enables test signing, stages the INF
+  and calls iwi2200-bind.exe.  Binding forces this package onto the adapter
+  and replaces any driver already bound to it, including the working
+  Microsoft/Intel NETw2v32 driver.  See docs/TEST_CHECKLIST.md.
+
+  If you need working Wi-Fi now, use the Microsoft-signed Intel 9.1.2.10
+  driver (NETw2v32) from the Microsoft Update Catalog instead; see
+  docs/OFFICIAL_DRIVER_WIN7.md.  This project is still experimental.
 
 Install on Windows 7 x86
   1. Copy this directory to the laptop (for example C:\iwi2200).
-  2. Right click install.bat - "Run as administrator" (it enables test
-     signing and runs: pnputil -i -a iwi2200.inf).
-  3. Reboot, start DebugView as administrator (Capture Kernel + Enable
-     Verbose Kernel Output), then start the device in Device Manager.
-  4. Run collect-logs.bat and send logs/ to the developer.
+  2. Right click install.bat - "Run as administrator".  It enables test
+     signing, stages iwi2200.inf and force-binds it to the adapter.
+  3. Reboot.  Run iwi2200-diag.exe; [3a] must say DriverEntry ran: yes.
+     DebugView 5.x does not run on Windows 7; DebugView 4.81 or the
+     registry marker may be used instead.
+  4. Run collect-logs.bat and send the whole log folder to the developer.
 
 Rollback
   uninstall.bat (or Device Manager -> Roll Back Driver)
   bcdedit /set testsigning off
+  Then install the official Intel 9.1.2.10 NETw2v32 driver again if needed.
 EOF
 chmod 644 "$DIST/README-INSTALL.txt"
 
 {
     echo "# sha256 of the package files"
     (cd "$DIST" && sha256sum iwi2200.sys iwi2200-x64.sys iwi2200.inf \
-        iwi2200-diag.exe iwi2200-diag64.exe *.bat README-INSTALL.txt 2>/dev/null)
-} >"$DIST/sha256sums.txt" || true
+        iwi2200-diag.exe iwi2200-diag64.exe iwi2200-bind.exe *.bat \
+        README-INSTALL.txt)
+} >"$DIST/sha256sums.txt"
 
 ARCHIVE="$DIST/iwi2200-ndis620-$VERSION.tar.gz"
 PACKAGE_FILES=(iwi2200.sys iwi2200-x64.sys iwi2200.inf install.bat
-    uninstall.bat collect-logs.bat README-INSTALL.txt sha256sums.txt)
+    uninstall.bat collect-logs.bat iwi2200-bind.exe README-INSTALL.txt
+    sha256sums.txt)
 if [ -f "$DIST/iwi2200-diag.exe" ]; then
     PACKAGE_FILES+=(iwi2200-diag.exe iwi2200-diag64.exe)
 fi
 tar -czf "$ARCHIVE" -C "$DIST" "${PACKAGE_FILES[@]}"
 info "archive: dist/$(basename "$ARCHIVE")"
+
+# Windows users expect a zip; build it with stdlib only.
+ZIP_VERSION="${VERSION%.0}"
+ZIP_ARCHIVE="$DIST/iwi2200-$ZIP_VERSION-stage0.zip"
+python3 - "$DIST" "$ZIP_ARCHIVE" "${PACKAGE_FILES[@]}" <<'PYEOF'
+import os
+import sys
+import zipfile
+
+dist, archive = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+    for name in sys.argv[3:]:
+        path = os.path.join(dist, name)
+        if not os.path.isfile(path):
+            raise SystemExit(f"missing package file: {path}")
+        with open(path, "rb") as source:
+            data = source.read()
+        info = zipfile.ZipInfo(name, date_time=(2026, 12, 16, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = 0o644 << 16
+        bundle.writestr(info, data)
+PYEOF
+info "zip    : dist/$(basename "$ZIP_ARCHIVE")"
 
 step "summary"
 info "unit tests   : $([ "${SKIP_TESTS:-0}" = "1" ] && echo skipped || echo PASS)"

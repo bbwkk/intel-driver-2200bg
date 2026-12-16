@@ -17,6 +17,8 @@ NDIS 6.20 Native 802.11 miniport INF:
   * mandatory NDIS keys: *IfType=71, *MediaType=16, *PhysicalMediaType=9,
     *NdisVersion=0x00060014;
   * Class=Net, the Net class GUID, DriverVer MM/DD/YYYY,a.b.c.d;
+  * CatalogFile is optional for the unsigned test package; if present, it
+    must name iwi2200.cat and that file must exist next to the INF;
   * every %string% is defined in [Strings] and no [Strings] entry is empty,
     duplicated or unused.
 
@@ -412,12 +414,20 @@ class Linter:
                         f"DriverVer contains an invalid date: {driver_ver!r}",
                     )
 
-        catalog = require("CatalogFile")
-        if catalog is not None and catalog.lower() != "iwi2200.cat":
-            self.error(
-                values["catalogfile"][1],
-                "CatalogFile must be iwi2200.cat",
-            )
+        catalog_item = values.get("catalogfile")
+        if catalog_item is not None:
+            catalog = unquote(catalog_item[0])
+            if catalog.lower() != "iwi2200.cat":
+                self.error(
+                    catalog_item[1],
+                    "CatalogFile must be iwi2200.cat",
+                )
+            elif not (self.inf.path.parent / catalog).is_file():
+                self.error(
+                    catalog_item[1],
+                    f"CatalogFile names {catalog}, but that file is missing "
+                    "next to the INF (ship the signature or remove the line)",
+                )
 
         pnp_lockdown = require("PnpLockdown")
         if pnp_lockdown is not None and pnp_lockdown.strip() != "1":

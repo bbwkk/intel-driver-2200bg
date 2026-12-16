@@ -1,6 +1,6 @@
 # HANDOFF — состояние проекта для следующей сессии/модели
 
-> Обновлено: 2026-12-13. Перед работой прочитать `AGENTS.md` (ТЗ) и этот файл,
+> Обновлено: 2026-12-16. Перед работой прочитать `AGENTS.md` (ТЗ) и этот файл,
 > затем `git status` и `git log -n 5`.
 
 ## 1. Текущий этап
@@ -24,6 +24,31 @@
   машинно сверены с `docs/reference/iwi/if_iwireg.h`;
 * INF для NDIS 6.20 + линтер, упаковка `dist/`, диагностическая утилита.
 
+В сессии 2026-12-16 (после изучения `bbwkk/intel-driver-gma900`):
+
+* установка переведена на надёжную схему: `pnputil -a` + принудительная
+  привязка `iwi2200-bind.exe` через `UpdateDriverForPlugAndPlayDevicesW`
+  (`INSTALLFLAG_FORCE`) — без неё неподписанный пакет проигрывает подписанному
+  Intel-драйверу по рангу;
+* `DriverEntry` пишет метку в ключ службы (`Iwi2200DriverEntryRan`,
+  `Iwi2200BuildStage`, `Iwi2200NdisRegistered`,
+  `Iwi2200NdisRegisterStatus`); `iwi2200-diag.exe` выводит её в блоке
+  `[3a] Driver entry marker`. Это позволяет проверить загрузку образа без
+  DebugView, современная версия которого не работает на Windows 7;
+* `inf/iwi2200.inf` больше не ссылается на отсутствующий `CatalogFile`;
+  линтер разрешает отсутствие каталога подписи, но требует, чтобы при
+  указанном `CatalogFile` файл `.cat` реально существовал;
+* `install.bat`, `uninstall.bat`, `collect-logs.bat` переписаны без ловушек
+  cmd.exe (скобки в `echo` внутри блоков, `pnputil -f -d` для Windows 7,
+  read-only носитель, `sc start`, `setupapi.dev.log`); добавлен
+  `scripts/bat_lint.py`, он входит в обязательный контур сборки;
+* `build/bootstrap_toolchain.sh` теперь умеет скачать индекс пакетов без
+  curl/wget (через python3) и не передаёт `--sysroot` утилите `dlltool`;
+* найден и описан **рабочий официальный драйвер** Intel 9.1.2.10 для
+  Windows 7 x86 — см. `docs/OFFICIAL_DRIVER_WIN7.md`. Это не часть проекта
+  `iwi2200`, а готовое решение для ноутбука на время разработки;
+* выпущен пакет **v0.1.1** (prerelease).
+
 ## 2. Сборка
 
 Единственный обязательный контур:
@@ -33,8 +58,9 @@
 ```
 
 Он собирает юнит-тесты (ASan/UBSan), кросс-компилирует `.sys` под x86 и x64,
-собирает вариант с отключённой регистрацией, сверяет карту регистров, линтит INF
-и упаковывает `dist/`.
+собирает вариант с отключённой регистрацией, собирает `iwi2200-diag.exe` и
+`iwi2200-bind.exe`, сверяет карту регистров, линтит INF и `.bat`, упаковывает
+`dist/` (tar.gz и zip).
 
 Явные команды кросс-сборки (то, что делает скрипт):
 
@@ -67,12 +93,17 @@ driver x86   : PE32 native, imports ndis.sys + ntoskrnl.exe
 driver x64   : PE32+ native, imports ndis.sys + ntoskrnl.exe
 registers    : 172 constants verified, 0 mismatch(es)
 INF lint     : OK (inf/inf_lint.py --strict)
+batch lint   : 3 file(s) OK
+zip          : dist/iwi2200-0.1.1-stage0.zip
 ```
 
-Публикация: релиз **v0.1.0** (prerelease) с zip-пакетом, `.sys`, `.inf`,
-`iwi2200-diag.exe` и `sha256sums.txt`. README и описания релизов — двуязычные
-(английский основной, русский вторым), документация в `docs/` — на русском. Релиз:
-https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0
+Импорты x86/x64 после добавления метки (проверено чтением таблицы импорта):
+`ndis.sys` — `NdisMRegisterMiniportDriver`,
+`NdisMDeregisterMiniportDriver`; `ntoskrnl.exe` — `DbgPrintEx`,
+`RtlInitUnicodeString`, `ZwOpenKey`, `ZwSetValueKey`, `ZwClose`.
+
+Публикация: релиз **v0.1.1** (prerelease) с zip-пакетом, `.sys`, `.inf`,
+`iwi2200-diag.exe`, `iwi2200-bind.exe` и `sha256sums.txt`.
 
 ## 3. Принятые решения
 
@@ -93,29 +124,58 @@ https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0
    оператора попала история событий, а не только последняя строка.
 5. **Сборка без libc** (`-nostdlib`, `-fno-builtin`), `memset/memcpy/memmove`
    свои (`src/ndis/support.c`), форматтер свой (`src/common/iwi_fmt.c`).
+6. **Проверка загрузки без DebugView.** В `DriverEntry` пишется
+   `Iwi2200DriverEntryRan=1` в ключ службы, потому что DebugView 5.x не
+   запускается на Windows 7 (нужны API-set DLL Windows 8+). Для `DbgPrint`
+   годится DebugView 4.81, но основной источник истины — метка и
+   `iwi2200-diag.exe`.
+7. **Принудительная привязка.** `install.bat` вызывает `iwi2200-bind.exe`;
+   `pnputil -i -a` остаётся только резервным путём. Пакет не подписан, поэтому
+   Windows может выбрать уже установленный подписанный драйвер.
+8. **`CatalogFile` не указывается, пока пакет не подписан.** Наличие строки
+   без `.cat` приводит к ошибке проверки подписи; линтер это ловит.
+9. **Официальный драйвер не заменяет цель проекта.** `NETw2v32` 9.1.2.10
+   рекомендуется оператору как временное рабочее решение и не входит в
+   репозиторий; собственный NDIS 6.20 драйвер остаётся целью проекта.
 
 ## 4. Что известно / ограничения
 
-* На реальном Acer Aspire 1640 драйвер **ещё не устанавливался** — это
-  следующий шаг, см. `docs/TEST_CHECKLIST.md`.
-* В Диспетчере устройств ожидается **Код 10** («устройство не может быть
-  запущено»): это нормально для этапа 0, потому что HAL ещё нет.
-* ABI NDIS не подтверждён загрузкой на Windows: если
-  `NdisMRegisterMiniportDriver()` вернёт `NDIS_STATUS_BAD_CHARACTERISTICS`,
-  строка будет в `DbgView` — тогда сверять `docs/NDIS_ABI.md`.
-* Прошивка не загружается (этап 2), прерывания не регистрируются.
+* На реальном Acer Aspire 1640 обновлённый пакет v0.1.1 **ещё не
+  устанавливался** — ждёт оператора, см. `docs/TEST_CHECKLIST.md`.
+* Официальный Intel 9.1.2.10 (`NETw2v32.sys`, `NETw2.inf`,
+  `NETw2v32.CAT`) из Microsoft Update Catalog подходит Aspire 1640
+  (`8086:4220:8086:2701`) и является рабочим вариантом для Windows 7 x86;
+  инструкция — `docs/OFFICIAL_DRIVER_WIN7.md`.
+* `iwi2200` этапа 0 не поднимает Wi-Fi и при установке заменяет драйвер на
+  адаптере. Код 10 в Диспетчере устройств — ожидаемый результат.
 * Подпись: `osslsigncode` в песочнице нет, `dist/` собирается неподписанным;
-  на тестовой машине нужен `testsigning on` или F8.
+  на тестовой машине нужен `testsigning on` или F8. Для x86 Windows 7
+  необязательно требовать подпись, но режим `TESTSIGNING` включён скриптом.
+* На x64 Windows без тестовой подписи драйвер не загрузится; x64 пока только
+  проверяется кросс-компиляцией.
+* Реальные импорты образа проверены только чтением PE; загрузкой на Windows
+  они ещё не подтверждены.
 
 ## 5. Следующий конкретный шаг
 
-Этап 1 (после подтверждения оператором этапа 0):
+Сначала — рабочее Wi-Fi для оператора:
+
+1. установить официальный Intel 9.1.2.10 из Microsoft Update Catalog по
+   `docs/OFFICIAL_DRIVER_WIN7.md` и проверить подключение;
+2. сообщить результат (версия драйвера, код устройства, способ установки).
+
+Для собственного драйвера — подтверждение этапа 0:
+
+1. установить пакет v0.1.1 через `install.bat` (он заменит официальный
+   драйвер; перед этим убедиться, что официальный пакет сохранён);
+2. перезагрузить, запустить `iwi2200-diag.exe` и проверить блок
+   `[3a] Driver entry marker` (`DriverEntry ran: yes`);
+3. прислать папку `collect-logs.bat` и `!analyze -v` при BSOD.
+
+Только после подтверждения этапа 0 начинать этап 1:
 
 1. `NdisMGetDeviceProperty()` → `TranslatedResources` → `NdisMMapIoSpace(BAR0)`;
 2. программный сброс (`IWI_CSR_RST`) и проверка `IWI_CSR_INTR`;
 3. чтение MAC из EEPROM (`IWI_MEM_EEPROM_CTL`, `IWI_EEPROM_MAC`) и вывод его в
    `DbgView` строкой `[IWI2200] MAC = ...`;
 4. корректный `NdisMUnmapIoSpace` в `MiniportHaltEx` (проверка на утечки).
-
-Не начинать этап 1, пока оператор не пришлёт лог установки этапа 0
-(`docs/TEST_CHECKLIST.md`, §4).

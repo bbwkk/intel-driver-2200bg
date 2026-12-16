@@ -7,3 +7,7 @@ ExFreePoolWithTag
 RtlCopyMemory
 RtlFillMemory
 RtlZeroMemory
+RtlInitUnicodeString
+ZwOpenKey
+ZwSetValueKey
+ZwClose

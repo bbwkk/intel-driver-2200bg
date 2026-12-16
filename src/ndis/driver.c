@@ -56,6 +56,66 @@ static const char *iwi_halt_action_name(NDIS_HALT_ACTION action)
     }
 }
 
+/*
+ * Leave a breadcrumb in the service key.  DbgPrint is only visible in a
+ * kernel debugger, and the current Sysinternals DebugView release needs
+ * Windows 8+ API-set DLLs that Windows 7 does not ship.  The diagnostics
+ * utility reads these values, so the operator can prove that the kernel
+ * loaded the image and called DriverEntry without installing DebugView.
+ *
+ * This is best effort: a failure to write the registry must never stop the
+ * driver from reaching its Stage 0 safety gate.
+ */
+static void iwi_write_service_values(PUNICODE_STRING registry_path,
+                                     BOOLEAN registered, NDIS_STATUS status,
+                                     const WCHAR *build_stage)
+{
+    OBJECT_ATTRIBUTES attributes;
+    UNICODE_STRING value_name;
+    HANDLE key = NULL;
+    ULONG ran = 1;
+    ULONG interface_version = 0x00060014UL; /* NDIS 6.20 */
+    ULONG register_status = (ULONG)status;
+    ULONG is_registered = registered ? 1UL : 0UL;
+    ULONG stage_chars = 0;
+
+    if (registry_path == NULL || registry_path->Buffer == NULL ||
+        build_stage == NULL) {
+        return;
+    }
+
+    InitializeObjectAttributes(&attributes, registry_path,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL,
+                               NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_SET_VALUE, &attributes))) {
+        return;
+    }
+
+    RtlInitUnicodeString(&value_name, L"Iwi2200DriverEntryRan");
+    ZwSetValueKey(key, &value_name, 0, REG_DWORD, &ran, sizeof(ran));
+
+    RtlInitUnicodeString(&value_name, L"Iwi2200InterfaceVersion");
+    ZwSetValueKey(key, &value_name, 0, REG_DWORD, &interface_version,
+                  sizeof(interface_version));
+
+    RtlInitUnicodeString(&value_name, L"Iwi2200NdisRegistered");
+    ZwSetValueKey(key, &value_name, 0, REG_DWORD, &is_registered,
+                  sizeof(is_registered));
+
+    RtlInitUnicodeString(&value_name, L"Iwi2200NdisRegisterStatus");
+    ZwSetValueKey(key, &value_name, 0, REG_DWORD, &register_status,
+                  sizeof(register_status));
+
+    RtlInitUnicodeString(&value_name, L"Iwi2200BuildStage");
+    while (build_stage[stage_chars] != L'\0') {
+        stage_chars++;
+    }
+    ZwSetValueKey(key, &value_name, 0, REG_SZ, (PVOID)build_stage,
+                  (ULONG)((stage_chars + 1) * sizeof(WCHAR)));
+
+    ZwClose(key);
+}
+
 /* ------------------------------------------------------------------------- */
 /* Miniport callbacks                                                        */
 /* ------------------------------------------------------------------------- */
@@ -307,6 +367,10 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver_object,
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* Record the NDIS 6.20 ABI marker before touching NDIS. */
+    iwi_write_service_values(registry_path, FALSE, NDIS_STATUS_SUCCESS,
+                             L"stage0-entry");
+
     iwi_prepare_characteristics(&characteristics);
     IWI_LOG_INFO("  characteristics: type=0x%02x rev=%u size=%u (%u bytes)",
                  (unsigned)characteristics.Header.Type,
@@ -322,8 +386,11 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver_object,
     (void)iwi_status_name(status_text, sizeof(status_text), status);
     if (status != NDIS_STATUS_SUCCESS) {
         IWI_LOG_ERR("NdisMRegisterMiniportDriver failed: %s", status_text);
+        iwi_write_service_values(registry_path, FALSE, status,
+                                 L"ndis-register-failed");
         return (NTSTATUS)status;
     }
+    iwi_write_service_values(registry_path, TRUE, status, L"stage0-skeleton");
     IWI_LOG_INFO("NdisMRegisterMiniportDriver: success (handle=%p)",
                  g_iwi_driver_handle);
 #else

@@ -61,8 +61,12 @@ Signature   = "$Windows NT$"
 Class       = Net
 ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
 Provider    = %ProviderStr%
-DriverVer   = 12/12/2026,0.1.0.0
-CatalogFile = iwi2200.cat
+DriverVer   = 12/16/2026,0.1.1.0
+; CatalogFile is intentionally absent while dist/ ships an unsigned build:
+; naming a .cat that is not in the package makes Windows fail the signature
+; check instead of offering the "install anyway" path.  Restore
+;   CatalogFile = iwi2200.cat
+; only after the package is signed and the .cat is actually shipped.
 PnpLockdown = 1
 
 ; PnP adapter: hide it from the "Add Hardware" / legacy device list [7].

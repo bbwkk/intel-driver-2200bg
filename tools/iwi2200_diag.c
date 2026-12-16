@@ -2424,6 +2424,62 @@ static void check_service(void)
     CloseServiceHandle(scm);
 }
 
+/*
+ * The kernel driver writes these values into its service key in DriverEntry.
+ * They prove that Windows loaded the .sys and called DriverEntry even when
+ * DebugView cannot run on Windows 7 (the current DebugView 5.x needs
+ * Windows 8+ API-set DLLs; DebugView 4.81 still works).
+ */
+static void print_driver_entry_marker(void)
+{
+    const wchar_t *path = L"SYSTEM\\CurrentControlSet\\Services\\iwi2200";
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    DWORD type = 0;
+    LONG rc;
+
+    section("[3a] Driver entry marker");
+
+    rc = RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200DriverEntryRan",
+                      RRF_RT_REG_DWORD, &type, &value, &size);
+    if (rc != ERROR_SUCCESS) {
+        field("DriverEntry ran", "not recorded (the driver has not loaded)");
+        return;
+    }
+    field("DriverEntry ran", value ? "yes" : "no");
+
+    size = sizeof(value);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200InterfaceVersion",
+                     RRF_RT_REG_DWORD, &type, &value, &size) == ERROR_SUCCESS) {
+        char buffer[64];
+        snprintf(buffer, sizeof buffer, "0x%08lx", (unsigned long)value);
+        field("Interface version", buffer);
+    }
+    size = sizeof(value);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200NdisRegistered",
+                     RRF_RT_REG_DWORD, &type, &value, &size) == ERROR_SUCCESS) {
+        field("NDIS registered", value ? "yes" : "no");
+    }
+    size = sizeof(value);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200NdisRegisterStatus",
+                     RRF_RT_REG_DWORD, &type, &value, &size) == ERROR_SUCCESS) {
+        char buffer[64];
+        snprintf(buffer, sizeof buffer, "0x%08lx", (unsigned long)value);
+        field("NDIS register status", buffer);
+    }
+    {
+        wchar_t stage[128];
+        DWORD stage_size = sizeof(stage);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"Iwi2200BuildStage",
+                         RRF_RT_REG_SZ, &type, stage, &stage_size) ==
+            ERROR_SUCCESS) {
+            char utf8[512];
+            to_utf8(stage, utf8, sizeof utf8);
+            field("Build stage", utf8);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------------- */
 /* Driver file                                                               */
 /* ------------------------------------------------------------------------- */
@@ -3090,6 +3146,7 @@ int main(void)
         print_nonpresent_skipped();
     }
     check_service();
+    print_driver_entry_marker();
     check_driver_file();
     check_ndis();
     exit_code = print_summary();

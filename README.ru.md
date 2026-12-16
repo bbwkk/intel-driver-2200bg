@@ -24,6 +24,13 @@ FullMAC-адаптера поколения Centrino. Верхний слой �
 > Эталонная машина для проверки на реальном железе — Acer Aspire 1640 с
 > Windows 7 x86; сам проект ни к какой машине не привязан.
 
+> [!CAUTION]
+> **Нужен работающий Wi-Fi прямо сейчас?** Используйте официальный
+> Microsoft/Intel-драйвер 9.1.2.10 (`NETw2v32`) из Microsoft Update Catalog —
+> инструкция и хеши в [docs/OFFICIAL_DRIVER_WIN7.md](docs/OFFICIAL_DRIVER_WIN7.md).
+> Этот репозиторий всё ещё на этапе 0, Wi-Fi не поднимает, а его установщик
+> принудительно заменяет драйвер на адаптере, включая рабочий Intel.
+
 > [!IMPORTANT]
 > Это **этап 0**: каркас NDIS 6.20, INF, сборка, тесты и карта регистров.
 > Драйвер регистрируется в NDIS и пишет в `DbgView`, но **намеренно не трогает
@@ -60,6 +67,17 @@ FullMAC-адаптера поколения Centrino. Верхний слой �
 - **Логирование, пригодное для удалённой отладки** — префикс `[IWI2200]`,
   `DbgPrintEx(DPFLTR_IHVNETWORK_ID, ...)`, кольцо последних 32 строк и дамп
   истории при halt/сбросе.
+- **Проверка загрузки без DebugView** — `DriverEntry` пишет
+  `Iwi2200DriverEntryRan`, `Iwi2200BuildStage` и статус регистрации в NDIS в
+  ключ службы; `iwi2200-diag.exe` показывает их в блоке
+  `[3a] Driver entry marker`. Это важно, потому что DebugView 5.x не
+  запускается на Windows 7 (используйте DebugView 4.81 или метку реестра).
+- **Установка неподписанного пакета, которая действительно привязывает
+  драйвер** — `iwi2200-bind.exe` вызывает
+  `UpdateDriverForPlugAndPlayDevicesW(..., INSTALLFLAG_FORCE)` (тот же API,
+  что у `devcon update`), поэтому пакет не проигрывает уже установленному
+  подписанному драйверу. `scripts/bat_lint.py` защищает `.bat` от ловушек
+  cmd.exe со скобками и перенаправлениями, найденных в проекте GMA 900.
 - **Сборка без libc** — собственный форматтер, `memset/memcpy/memmove`, PE
   native subsystem, `-Wall -Wextra -Werror` на обеих архитектурах.
 - **Воспроизводимый тулчейн без root** — `build/bootstrap_toolchain.sh`
@@ -102,8 +120,8 @@ sudo apt-get install build-essential gcc-mingw-w64-i686 \
 ```
 
 Готовая сборка этапа 0 лежит в
-[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.0)
-(`iwi2200-0.1.0-stage0.zip`).
+[Releases](https://github.com/bbwkk/intel-driver-2200bg/releases/tag/v0.1.1)
+(`iwi2200-0.1.1-stage0.zip`).
 
 Скрипт прогоняет тесты, кросс-компилирует драйвер под x86 и x64, проверяет PE
 (подсистема, машина, импорты), собирает вариант с отключённой регистрацией,
@@ -115,10 +133,12 @@ dist/
 ├── iwi2200-x64.sys         x64 сборка (проверка переносимости)
 ├── iwi2200.inf             установка, PCI\VEN_8086&DEV_4220
 ├── iwi2200-diag.exe        диагностика на целевой машине
+├── iwi2200-bind.exe        принудительная привязка INF к адаптеру 2200BG
 ├── install.bat             установка (от администратора)
 ├── uninstall.bat           удаление
 ├── collect-logs.bat        сбор логов, BugCheck и DebugView
-├── iwi2200-ndis620-0.1.0.0.tar.gz
+├── iwi2200-ndis620-0.1.1.0.tar.gz
+├── iwi2200-0.1.1-stage0.zip
 └── README-INSTALL.txt
 ```
 
@@ -133,37 +153,45 @@ dist/
 | Вариант без регистрации | сборка с `IWI2200_NDIS_REGISTER=0` (аварийный путь) |
 | Регистры | 172 константы против `docs/reference/iwi/if_iwireg.h` |
 | INF | `inf/inf_lint.py --strict` |
+| BAT-хелперы | `scripts/bat_lint.py` (3 файла) |
 | Упаковка | `dist/` + `sha256sums.txt` + архив |
 
 ## Установка на целевую машину
 
 1. Скопировать содержимое `dist/` на машину с 2200BG (эталон — Acer 1640).
 2. ПКМ по `install.bat` → **«Запуск от имени администратора»**: включает
-   `TESTSIGNING` и выполняет `pnputil -i -a iwi2200.inf`.
-3. Перезагрузить машину, запустить `dbgview.exe` (Capture Kernel + Verbose) и
-   дать устройству стартовать.
+   `TESTSIGNING`, добавляет `iwi2200.inf` в хранилище и принудительно
+   привязывает его через `iwi2200-bind.exe`. Пакет неподписанный и заменяет
+   драйвер, уже привязанный к адаптеру.
+3. Перезагрузить машину и запустить `iwi2200-diag.exe`: в блоке
+   `[3a] Driver entry marker` должно быть `DriverEntry ran: yes`. DebugView
+   необязателен (версия 4.81 работает на Windows 7, текущая 5.x — нет).
 
 Вручную то же самое:
 
 ```cmd
 bcdedit /set testsigning on
-pnputil -i -a iwi2200.inf
+pnputil -a iwi2200.inf
+iwi2200-bind.exe
 ```
 
 > [!WARNING]
 > Сборка не подписана (в песочнице нет `osslsigncode`). Дополнительно может
 > понадобиться пункт F8 «Disable Driver Signature Enforcement». Удаление —
-> `uninstall.bat` от администратора.
+> `uninstall.bat` от администратора; официальный пакет Intel NETw2v32 он не
+> удаляет. Этап 0 не поднимает Wi-Fi.
 
 ## Диагностика
 
 - `iwi2200-diag.exe` — адаптер `VEN_8086&DEV_4220`, привязанный драйвер и его
   версия, код проблемы устройства, состояние службы `iwi2200`, файл
-  `iwi2200.sys`.
+  `iwi2200.sys`; блок `[3a] Driver entry marker` доказывает, что ядро
+  загрузило образ и вызвало `DriverEntry`.
 - `collect-logs.bat` — складывает в папку с меткой времени `systeminfo`,
   `bcdedit`, события BugCheck (Event ID 1001), `pnputil`, `driverquery`,
-  конфигурацию службы и вывод diag-утилиты; если рядом лежит `dbgview.exe` —
-  снимает и лог `DbgPrint`.
+  конфигурацию службы и вывод diag-утилиты, а также `sc start iwi2200` и
+  `setupapi.dev.log`; если рядом лежит совместимый `dbgview.exe` (4.81) —
+  снимает и лог `DbgPrint`. Работает с read-only флешки.
 - Готовые логи кладутся в [logs/](logs/README.txt): сначала по ним пишется
   регрессионный тест, потом исправление.
 
@@ -220,10 +248,13 @@ src/hal/       карта регистров 2200BG (iwi(4)), header-only
 src/fw/        загрузчик прошивки (этап 2)
 inf/           iwi2200.inf + inf_lint.py
 tests/         нативные тесты (ASan/UBSan) и framework
-tools/         iwi2200_diag.c, pe_check.py, verify_regs.py, ndis_abi_check.py
+tools/         iwi2200_diag.c, iwi2200_bind.c, pe_check.py, verify_regs.py,
+               ndis_abi_check.py
 build/         build_and_test.sh, bootstrap_toolchain.sh
+scripts/       bat_lint.py
 scripts/windows/ install.bat, uninstall.bat, collect-logs.bat
-docs/          HANDOFF.md, TEST_CHECKLIST.md, NDIS_ABI.md, reference/
+docs/          HANDOFF.md, TEST_CHECKLIST.md, OFFICIAL_DRIVER_WIN7.md,
+               NDIS_ABI.md, reference/
 ```
 
 ## Тесты
@@ -240,6 +271,8 @@ $ ./build/build_and_test.sh
     172 constants verified, 0 mismatch(es)
 ==> INF lint
 iwi2200.inf: OK (0 warning(s))
+==> batch helper lint
+batch lint: 3 file(s) OK
 BUILD AND TEST OK
 ```
 
@@ -250,6 +283,8 @@ BUILD AND TEST OK
 - [docs/HANDOFF.md](docs/HANDOFF.md) — статус, решения, ограничения, следующий шаг.
 - [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md) — что проверить на Aspire 1640
   и какие логи вернуть.
+- [docs/OFFICIAL_DRIVER_WIN7.md](docs/OFFICIAL_DRIVER_WIN7.md) — рабочий
+  официальный Intel 9.1.2.10 для Windows 7 x86: хеши и установка.
 - [docs/NDIS_ABI.md](docs/NDIS_ABI.md) — что и как сверено с WDK.
 - [docs/reference/NOTES.md](docs/reference/NOTES.md) — происхождение и sha256
   справочных выдержек из `iwi(4)`.
@@ -260,7 +295,10 @@ BUILD AND TEST OK
 - OID-запросы отвечают `NDIS_STATUS_NOT_SUPPORTED`; `WlanSvc` не увидит адаптер.
 - ABI NDIS подтверждён сверкой с заголовками, но не загрузкой на Windows —
   первый тест на ноутбуке это проверяет (`docs/TEST_CHECKLIST.md`, §2).
-- `iwi2200.inf` рассчитан на `testsigning`; подпись в Linux не выполнялась.
+- `iwi2200.inf` рассчитан на `testsigning`; подпись в Linux не выполнялась, и
+  пока пакет не подписан, строка `CatalogFile` в INF намеренно отсутствует.
+- Установка этого пакета заменяет уже установленный рабочий драйвер (например,
+  официальный Intel 9.1.2.10 `NETw2v32`) на адаптере.
 
 Проект распространяется по лицензии MIT — текст в [LICENSE](LICENSE).
 Регистровая карта `src/hal/iwi_regs.h` и справочные выдержки в
